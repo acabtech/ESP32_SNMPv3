@@ -93,6 +93,12 @@ static bool memEq(const void* a, const void* b, size_t n) {
   return memcmp(a, b, n) == 0;
 }
 
+static bool ctMemEq(const uint8_t* a, const uint8_t* b, size_t n) {
+  uint8_t diff = 0;
+  for (size_t i = 0; i < n; i++) diff |= (uint8_t)(a[i] ^ b[i]);
+  return diff == 0;
+}
+
 // Fresh authoritative engine time (seconds), keeping the clock current.
 // Advances the monotonic anchor so usmTimeNow() downstream never
 // double-counts the elapsed interval.
@@ -538,7 +544,7 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
     memset((void*)macRcv, 0, SNMPV3_SHA256_MAC);
     r = usmHmacSha256(user->authKey, SNMPV3_SHA256_KEY, in, inLen, digest);
     memcpy((void*)macRcv, saved, SNMPV3_SHA256_MAC);
-    if (r < 0 || memcmp(digest, saved, SNMPV3_SHA256_MAC) != 0) {
+    if (r < 0 || !ctMemEq(digest, saved, SNMPV3_SHA256_MAC)) {
       s->stats[4]++;
       if (!reportable) return AGENT_NO_RESPONSE;
       size_t n = 0;
@@ -942,7 +948,7 @@ int agentInformAck(AgentInform* inf, AgentState* s, const AgentUser* user,
     int r = usmHmacSha256(user->authKey, SNMPV3_SHA256_KEY, buf, respLen,
                           digest);
     memcpy((void*)mac, saved, SNMPV3_SHA256_MAC);
-    if (r < 0 || memcmp(digest, saved, SNMPV3_SHA256_MAC) != 0) return 0;
+    if (r < 0 || !ctMemEq(digest, saved, SNMPV3_SHA256_MAC)) return 0;
   }
 
   static uint8_t plain[AGENT_MAX_MSG];
