@@ -103,6 +103,24 @@ static void test_int(void) {
       ok_(0, "INTEGER fuzz roundtrip");
   }
   ok_(1, "INTEGER fuzz roundtrip");
+
+  // #37: berDecodeUint32 must accept 5-byte minimal unsigned form.
+  {
+    uint8_t hi[] = {0x02, 0x05, 0x00, 0x80, 0x00, 0x00, 0x00};
+    uint8_t ff[] = {0x02, 0x05, 0x00, 0xFF, 0xFF, 0xFF, 0xFF};
+    uint8_t bad[] = {0x02, 0x05, 0x01, 0x00, 0x00, 0x00, 0x00};
+    size_t pos = 0; uint32_t uv = 0;
+    ok_(berDecodeUint32(hi, sizeof hi, &pos, &uv) == BER_OK &&
+        uv == 0x80000000u && pos == sizeof hi,
+        "Uint32 decodes 5-byte high-bit form (#37)");
+    pos = 0; uv = 0;
+    ok_(berDecodeUint32(ff, sizeof ff, &pos, &uv) == BER_OK &&
+        uv == 0xFFFFFFFFu,
+        "Uint32 decodes 5-byte 0xFFFFFFFF (#37)");
+    pos = 0; uv = 0;
+    ok_(berDecodeUint32(bad, sizeof bad, &pos, &uv) != BER_OK,
+        "Uint32 rejects non-minimal 5-byte form (#37)");
+  }
 }
 
 static void test_oid(void) {
@@ -154,6 +172,24 @@ static void test_oid(void) {
     int same = 1;
     for (size_t i = 0; i < BER_OID_MAX_ARCS; i++) if (back[i] != arcs[i]) same = 0;
     ok_(same, "OID max-arcs roundtrip");
+  }
+  // #36: decoder must reject insufficient output capacity before writing arcs.
+  {
+    uint32_t arcs[] = {1, 3, 6, 1};
+    uint8_t enc[16];
+    int n = berEncodeOid(enc, sizeof enc, arcs, 4);
+    uint32_t small[1];
+    size_t nSmall = 1;
+    size_t pos = 0;
+    ok_(berDecodeOid(enc, (size_t)n, &pos, small, &nSmall) == BER_ERR_OVERFLOW,
+        "OID decode rejects nArcs<2 (#36)");
+  }
+  // #38: encoder must reject first-subidentifier overflow.
+  {
+    uint32_t ovf[] = {2, 0xFFFFFFFAu};
+    uint8_t enc[16];
+    ok_(berEncodeOid(enc, sizeof enc, ovf, 2) == BER_ERR_OVERFLOW,
+        "OID encode rejects first-subidentifier overflow (#38)");
   }
 }
 

@@ -129,9 +129,13 @@ int berDecodeUint32(const uint8_t* in, size_t max, size_t* pos, uint32_t* v) {
   if (r < 0) return r;
   if (tag != BER_TAG_INTEGER) return BER_ERR_TYPE;
   if (len == 0 || len > 5) return BER_ERR_LENGTH;
+  size_t off = 0;
+  if (len == 5) {
+    if (in[*pos] != 0x00) return BER_ERR_LENGTH;  // minimal unsigned form
+    off = 1;
+  }
   uint32_t out = 0;
-  for (size_t i = 0; i < len; i++) {
-    if (i == 4) return BER_ERR_LENGTH;
+  for (size_t i = off; i < len; i++) {
     out = (out << 8) | in[*pos + i];
   }
   *pos += len;
@@ -186,7 +190,9 @@ int berEncodeOid(uint8_t* out, size_t cap, const uint32_t* arcs, size_t nArcs) {
   uint8_t body[BER_OID_MAX_ARCS * 5];
   size_t n = 0;
   size_t nSub = 0;
-  uint32_t first = arcs[0] * 40u + arcs[1];
+  uint64_t first64 = (uint64_t)arcs[0] * 40u + (uint64_t)arcs[1];
+  if (first64 > 0xFFFFFFFFu) return BER_ERR_OVERFLOW;
+  uint32_t first = (uint32_t)first64;
   int r = subidEncode(body + n, sizeof body - n, first, &nSub);
   if (r < 0) return r;
   n += nSub;
@@ -211,6 +217,7 @@ int berDecodeOid(const uint8_t* in, size_t max, size_t* pos,
   size_t end = start + len;
   size_t arcsOut = 0;
   uint32_t sub;
+  if (*nArcs < 2) return BER_ERR_OVERFLOW;
 
   // first subidentifier encodes arcs[0] and arcs[1]
   r = subidDecode(in, end, pos, &sub);
