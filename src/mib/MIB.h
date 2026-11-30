@@ -127,8 +127,17 @@ typedef struct MibSystemHooks {
 } MibSystemHooks;
 
 void mibSetSystemHooks(const MibSystemHooks* hooks);
-void mibSetSystemText(const char* sysDescr, const char* sysName,
-                      const char* sysContact, const char* sysLocation);
+// Set the standard system text objects (sysDescr/sysName/sysContact/
+// sysLocation). Each field must fit MIB_OCTETS_MAX-1 octets: a field that is
+// too long is left at its previous value (NULL fields are skipped), the
+// remaining fields are still applied, and the failure is reported:
+//   0  = all provided fields applied
+//  -1  = sysDescr too long (dropped)
+//  -2  = sysName too long (dropped)
+//  -3  = sysContact too long (dropped)
+//  -4  = sysLocation too long (dropped)
+int mibSetSystemText(const char* sysDescr, const char* sysName,
+                     const char* sysContact, const char* sysLocation);
 
 #ifdef __cplusplus
 }

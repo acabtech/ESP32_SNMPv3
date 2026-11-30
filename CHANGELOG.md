@@ -2,8 +2,28 @@
 
 All notable changes to ESP32-SNMPv3-Agent. Format: Keep a Changelog 1.1.
 
-## [0.1.3] — 2026-11-05
+## [Unreleased]
 
+### Fixed
+- **Report mbedTLS crypto failures instead of silently producing corrupt
+  output.** The crypto seam (`src/usm/crypto.h`) returned `void`, so
+  `crypto_esp32.c` discarded every mbedTLS return code: a failed SHA-256 or
+  AES operation became a wrong digest, key, or ciphertext with no error —
+  silent authentication/encryption corruption. The primitives now return
+  `int` (0 = success, -1 = unusable output), every mbedTLS call in
+  `crypto_esp32.c` is checked, and `USM.c` propagates backend failures as
+  `USM_ERR_CRYPTO` through `usmKeyLocalize`, `usmHmacSha256`, and
+  `usmAesCfbEncrypt/Decrypt`, so agents and notifications fail closed.
+  The host software backend (`tests/host/soft/crypto_soft.c`) matches the
+  new signatures; the host suite now also asserts primitive status codes.
+- **`mibSetSystemText()` reports discarded oversized system strings.** A
+  system string of `MIB_OCTETS_MAX` octets or more was silently dropped
+  while other fields were still applied, with no return code. The function
+  now returns `int`: 0 when every provided field was applied, or -1 (sysDescr),
+  -2 (sysName), -3 (sysContact), -4 (sysLocation) naming the first dropped
+  field; partial-apply semantics are documented in `src/mib/MIB.h`.
+
+## [0.1.3] — 2026-11-05
 ### Added (documentation site)
 - Searchable MkDocs Material documentation site at
   <https://acabtech.github.io/ESP32_SNMPv3/>, deployed to GitHub Pages by

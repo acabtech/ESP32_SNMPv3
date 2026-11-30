@@ -266,16 +266,30 @@ void mibSetSystemHooks(const MibSystemHooks* hooks) {
   if (hooks) g_hooks = *hooks; else memset(&g_hooks, 0, sizeof g_hooks);
 }
 
-void mibSetSystemText(const char* sysDescr, const char* sysName,
-                      const char* sysContact, const char* sysLocation) {
-  if (sysDescr && strlen(sysDescr) < MIB_OCTETS_MAX)
-    strcpy(g_sysDescr, sysDescr);
-  if (sysName && strlen(sysName) < MIB_OCTETS_MAX)
-    strcpy(g_sysName, sysName);
-  if (sysContact && strlen(sysContact) < MIB_OCTETS_MAX)
-    strcpy(g_sysContact, sysContact);
-  if (sysLocation && strlen(sysLocation) < MIB_OCTETS_MAX)
-    strcpy(g_sysLocation, sysLocation);
+int mibSetSystemText(const char* sysDescr, const char* sysName,
+                     const char* sysContact, const char* sysLocation) {
+  int r = 0;
+  if (sysDescr) {
+    size_t n = strlen(sysDescr);
+    if (n < MIB_OCTETS_MAX) { memcpy(g_sysDescr, sysDescr, n); g_sysDescr[n] = '\0'; }
+    else r = -1;   // sysDescr dropped (too long), others still applied
+  }
+  if (sysName) {
+    size_t n = strlen(sysName);
+    if (n < MIB_OCTETS_MAX) { memcpy(g_sysName, sysName, n); g_sysName[n] = '\0'; }
+    else if (r == 0) r = -2;
+  }
+  if (sysContact) {
+    size_t n = strlen(sysContact);
+    if (n < MIB_OCTETS_MAX) { memcpy(g_sysContact, sysContact, n); g_sysContact[n] = '\0'; }
+    else if (r == 0) r = -3;
+  }
+  if (sysLocation) {
+    size_t n = strlen(sysLocation);
+    if (n < MIB_OCTETS_MAX) { memcpy(g_sysLocation, sysLocation, n); g_sysLocation[n] = '\0'; }
+    else if (r == 0) r = -4;
+  }
+  return r;
 }
 
 static int mibRegisterSystemInner(void);

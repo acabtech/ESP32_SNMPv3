@@ -206,6 +206,48 @@ int test_mib(void) {
       !(nxtLen == 9 && nxt[7] == 25),
       "tables: empty table yields no candidate");
 
+  // --- system text set (returns -N when a field is too long) ---
+  ok_(mibSetSystemText("Test agent", "test-agent", "ops@example.com", "lab") == 0,
+      "systext: all applied");
+  ok_(mibGet((uint32_t[]){1,3,6,1,2,1,1,1,0}, 9, &v) == 1 &&
+      v.octetsLen == 10 && memcmp(v.octets, "Test agent", 10) == 0,
+      "systext: sysDescr updated");
+  ok_(mibGet((uint32_t[]){1,3,6,1,2,1,1,4,0}, 9, &v) == 1 &&
+      v.octetsLen == 15 && memcmp(v.octets, "ops@example.com", 15) == 0,
+      "systext: sysContact updated");
+  {
+    // 200-char sysDescr is dropped but the other fields still apply (#39)
+    char big[MIB_OCTETS_MAX + 100];
+    memset(big, 'x', sizeof big);
+    ok_(mibSetSystemText(big, "over-agent", NULL, "rack-9") == -1,
+        "systext: oversized sysDescr reported");
+    ok_(mibGet((uint32_t[]){1,3,6,1,2,1,1,1,0}, 9, &v) == 1 &&
+        v.octetsLen == 10 && memcmp(v.octets, "Test agent", 10) == 0,
+        "systext: sysDescr kept old value");
+    ok_(mibGet((uint32_t[]){1,3,6,1,2,1,1,6,0}, 9, &v) == 1 &&
+        v.octetsLen == 6 && memcmp(v.octets, "rack-9", 6) == 0,
+        "systext: sysLocation still applied");
+    ok_(mibGet((uint32_t[]){1,3,6,1,2,1,1,5,0}, 9, &v) == 1 &&
+        v.octetsLen == 10 && memcmp(v.octets, "over-agent", 10) == 0,
+        "systext: sysName still applied");
+    char bigName[MIB_OCTETS_MAX + 1];
+    memset(bigName, 'n', sizeof bigName);
+    ok_(mibSetSystemText(NULL, bigName, NULL, NULL) == -2,
+        "systext: oversized sysName reported");
+    ok_(mibSetSystemText(NULL, NULL, big, NULL) == -3,
+        "systext: oversized sysContact reported");
+    ok_(mibSetSystemText(NULL, NULL, NULL, big) == -4,
+        "systext: oversized sysLocation reported");
+  }
+
+  // --- restore defaults so later suites (agent/notify) see stock values ---
+  ok_(mibSetSystemText("ESP32-SNMPv3-Agent", "esp32-snmp", "", "") == 0,
+      "systext: restore defaults");
+
+  // --- system text set (returns -N when a field is too long, #39) ---
+  ok_(mibSetSystemText("ESP32-SNMPv3-Agent", NULL, NULL, NULL) == 0,
+      "systext: restore sysDescr default");
+
   printf("  %d checks, %d failures\n", checks, fails);
   return fails;
 }
