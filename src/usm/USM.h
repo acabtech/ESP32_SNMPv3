@@ -52,7 +52,7 @@ typedef enum {
   USM_ERR_NOT_IN_TIME  = -5,
   USM_ERR_BAD_ENGINE   = -6,   // unknownEngineID / wrongEngineID
   USM_ERR_DROPPED      = -7,   // msgID replay / maxSize / internal
-  USM_ERR_CRYPTO       = -8,   // backend failure (never on mbedtls/HW)
+  USM_ERR_CRYPTO       = -8,   // backend failure (incl. mbedtls/HW errors)
 } UsmError;
 
 // --- Passphrase & key derivation (RFC 3414 §A, RFC 7860 §9.3) --------------
@@ -77,6 +77,8 @@ int usmKeyLocalize(const uint8_t* passphrase, size_t passLen,
 // (32 B) and places the FIRST 24 bytes of the digest into
 // msgAuthenticationParameters (RFC 7860 §4.2.1 step 3/4); during
 // computation the parameters field must contain 24 zero octets.
+// Returns USM_ERR_OK, or USM_ERR_CRYPTO if the backend primitive failed
+// (any digest produced is unusable).
 int usmHmacSha256(const uint8_t* key, size_t keyLen,
                   const uint8_t* msg, size_t msgLen,
                   uint8_t out[SNMPV3_SHA256_KEY]);
@@ -89,6 +91,9 @@ int usmHmacSha256(const uint8_t* key, size_t keyLen,
 // encrypt are the same byte operation — XOR with E(feedback)).
 void usmAesMakeIv(uint8_t iv[SNMPV3_AES_IV], uint32_t boots, uint32_t time,
                   const uint8_t salt[SNMPV3_PRIV_SALT]);
+// Both return USM_ERR_OK, or USM_ERR_CRYPTO if the backend AES primitive
+// failed (any ciphertext produced is unusable). `iv` is updated to the
+// running feedback so chained messages continue the keystream.
 int usmAesCfbEncrypt(const uint8_t key[SNMPV3_AES128_KEY],
                      uint8_t iv[SNMPV3_AES_IV],
                      const uint8_t* in, uint8_t* out, size_t len);

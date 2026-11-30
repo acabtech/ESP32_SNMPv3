@@ -32,19 +32,21 @@ typedef union {
   uint64_t align_[CRYPTO_SHA256_CTX_BYTES / 8];
 } CryptoSha256Ctx;
 
-// Incremental SHA-256 (FIPS 180-4 / RFC 6234).
-void crypto_sha256_init(CryptoSha256Ctx* ctx);
-void crypto_sha256_update(CryptoSha256Ctx* ctx, const uint8_t* in, size_t len);
-void crypto_sha256_final(CryptoSha256Ctx* ctx, uint8_t out[32]);
+// Incremental SHA-256 (FIPS 180-4 / RFC 6234). All return 0 on success,
+// -1 if the backend primitive failed (any digest produced is unusable).
+int crypto_sha256_init(CryptoSha256Ctx* ctx);
+int crypto_sha256_update(CryptoSha256Ctx* ctx, const uint8_t* in, size_t len);
+int crypto_sha256_final(CryptoSha256Ctx* ctx, uint8_t out[32]);
 
 // One-shot convenience.
-void crypto_sha256(const uint8_t* in, size_t len, uint8_t out[32]);
+int crypto_sha256(const uint8_t* in, size_t len, uint8_t out[32]);
 
-// AES-128 single block (ECB), FIPS-197 algorithm.
-void crypto_aes128_enc(const uint8_t key[16], const uint8_t in[16],
-                       uint8_t out[16]);
-void crypto_aes128_dec(const uint8_t key[16], const uint8_t in[16],
-                       uint8_t out[16]);
+// AES-128 single block (ECB), FIPS-197 algorithm. Return 0 on success,
+// -1 if the backend primitive failed (any output produced is unusable).
+int crypto_aes128_enc(const uint8_t key[16], const uint8_t in[16],
+                      uint8_t out[16]);
+int crypto_aes128_dec(const uint8_t key[16], const uint8_t in[16],
+                      uint8_t out[16]);
 
 #ifdef __cplusplus
 }

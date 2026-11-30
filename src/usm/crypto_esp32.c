@@ -22,7 +22,7 @@
 typedef char sha256_ctx_fits[sizeof(mbedtls_sha256_context)
                              <= CRYPTO_SHA256_CTX_BYTES ? 1 : -1];
 
-void crypto_sha256_init(CryptoSha256Ctx* ctx) {
+int crypto_sha256_init(CryptoSha256Ctx* ctx) {
   mbedtls_sha256_context* m =
       (mbedtls_sha256_context*)&ctx->blob[0];
   mbedtls_sha256_init(m);
@@ -31,46 +31,49 @@ void crypto_sha256_init(CryptoSha256Ctx* ctx) {
   // hash (key localization + HMAC) runs from a zeroed state and produces a
   // wrong digest — the agent then rejects all authenticated requests with
   // usmStatsWrongDigests. is224 = 0 selects SHA-256.
-  mbedtls_sha256_starts(m, 0);
+  return mbedtls_sha256_starts(m, 0) == 0 ? 0 : -1;
 }
 
-void crypto_sha256_update(CryptoSha256Ctx* ctx, const uint8_t* in, size_t len) {
+int crypto_sha256_update(CryptoSha256Ctx* ctx, const uint8_t* in, size_t len) {
   mbedtls_sha256_context* m =
       (mbedtls_sha256_context*)&ctx->blob[0];
-  mbedtls_sha256_update(m, in, len);
+  return mbedtls_sha256_update(m, in, len) == 0 ? 0 : -1;
 }
 
-void crypto_sha256_final(CryptoSha256Ctx* ctx, uint8_t out[32]) {
+int crypto_sha256_final(CryptoSha256Ctx* ctx, uint8_t out[32]) {
   mbedtls_sha256_context* m =
       (mbedtls_sha256_context*)&ctx->blob[0];
-  mbedtls_sha256_finish(m, out);
+  int r = mbedtls_sha256_finish(m, out);
   mbedtls_sha256_free(m);
+  return r == 0 ? 0 : -1;
 }
 
-void crypto_sha256(const uint8_t* in, size_t len, uint8_t out[32]) {
+int crypto_sha256(const uint8_t* in, size_t len, uint8_t out[32]) {
   // One-shot convenience (mbedtls 3.x deprecated-style but present).
-  mbedtls_sha256(in, len, out, 0);
+  return mbedtls_sha256(in, len, out, 0) == 0 ? 0 : -1;
 }
 
 // --- AES-128 block ---------------------------------------------------------
 // Single-block ECB wrapper over the mbedtls AES context (deprecated but
 // stable in 3.x; the CFB framing stays in USM.c so both backends share it).
-static void aes128_block(const uint8_t key[16], const uint8_t in[16],
-                         uint8_t out[16], int mode) {
+static int aes128_block(const uint8_t key[16], const uint8_t in[16],
+                        uint8_t out[16], int mode) {
   mbedtls_aes_context ctx;
   mbedtls_aes_init(&ctx);
-  if (mode == MBEDTLS_AES_ENCRYPT) mbedtls_aes_setkey_enc(&ctx, key, 128);
-  else                             mbedtls_aes_setkey_dec(&ctx, key, 128);
-  mbedtls_aes_crypt_ecb(&ctx, mode, in, out);
+  int r = (mode == MBEDTLS_AES_ENCRYPT)
+              ? mbedtls_aes_setkey_enc(&ctx, key, 128)
+              : mbedtls_aes_setkey_dec(&ctx, key, 128);
+  if (r == 0) r = mbedtls_aes_crypt_ecb(&ctx, mode, in, out);
   mbedtls_aes_free(&ctx);
+  return r == 0 ? 0 : -1;
 }
 
-void crypto_aes128_enc(const uint8_t key[16], const uint8_t in[16],
-                       uint8_t out[16]) {
-  aes128_block(key, in, out, MBEDTLS_AES_ENCRYPT);
+int crypto_aes128_enc(const uint8_t key[16], const uint8_t in[16],
+                      uint8_t out[16]) {
+  return aes128_block(key, in, out, MBEDTLS_AES_ENCRYPT);
 }
 
-void crypto_aes128_dec(const uint8_t key[16], const uint8_t in[16],
-                       uint8_t out[16]) {
-  aes128_block(key, in, out, MBEDTLS_AES_DECRYPT);
+int crypto_aes128_dec(const uint8_t key[16], const uint8_t in[16],
+                      uint8_t out[16]) {
+  return aes128_block(key, in, out, MBEDTLS_AES_DECRYPT);
 }
