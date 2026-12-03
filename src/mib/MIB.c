@@ -374,13 +374,17 @@ static int mibRegisterSystemInner(void) {
 // --- Tables -----------------------------------------------------------------
 
 static MibTable* findTableFor(const uint32_t* arcs, size_t nArcs) {
+  // Longest matching base wins so a table registered inside another table's
+  // OID space still resolves to its own table regardless of registration order.
+  MibTable* best = NULL;
   for (size_t i = 0; i < g_nTables; i++) {
     MibTable* t = &g_tables[i];
     if (nArcs >= t->arcsLen &&
-        memcmp(t->arcs, arcs, t->arcsLen * sizeof arcs[0]) == 0)
-      return t;
+        memcmp(t->arcs, arcs, t->arcsLen * sizeof arcs[0]) == 0 &&
+        (best == NULL || t->arcsLen > best->arcsLen))
+      best = t;
   }
-  return NULL;
+  return best;
 }
 
 int mibRegisterTableBase(const uint32_t* base, size_t nBase,

@@ -693,7 +693,6 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
     static bool s_hadOld[AGENT_MAX_VBS];
 
     for (size_t i = 0; i < nvbs && errStatus == SNMP_ERR_NO_ERROR; i++) {
-      s_hadOld[i] = false;
       // decValueOff is rebased to the decrypted plaintext (s_plain).
       if (decodeMibValue(s_plain, s_vbs[i].decValueOff, s_vbs[i].decValueLen,
                          s_vbs[i].decValueTag, &s_setVals[i]) < 0) {
@@ -701,10 +700,15 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
         errIndex = (uint32_t)(i + 1);
       }
     }
-    size_t applied = 0;
-    for (size_t i = 0; i < nvbs && errStatus == SNMP_ERR_NO_ERROR; i++) {
+    // Snapshot every pre-SET value before applying any, so duplicate OIDs in
+    // one varbind list roll back to their original values (RFC 3416 §4.2.5).
+    for (size_t i = 0; i < nvbs; i++) {
+      s_hadOld[i] = false;
       if (mibGet(s_vbs[i].name, s_vbs[i].nameLen, &s_oldVals[i]) == 1)
         s_hadOld[i] = true;
+    }
+    size_t applied = 0;
+    for (size_t i = 0; i < nvbs && errStatus == SNMP_ERR_NO_ERROR; i++) {
       int mr = mibSet(s_vbs[i].name, s_vbs[i].nameLen, &s_setVals[i]);
       if (mr != MIB_SET_APPLIED) {
         errStatus = setStatusFor(mr);
