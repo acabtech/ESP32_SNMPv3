@@ -716,18 +716,30 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
           (void)mibSet(s_vbs[j - 1].name, s_vbs[j - 1].nameLen, &s_oldVals[j - 1]);
       }
     } else {
-      // success: echo the CURRENT (post-set) values (RFC 3416 §4.2.5)
+      // success: echo the CURRENT (post-set) values (RFC 3416 §4.2.5).
+      // If read-back/encode fails after commit, roll back all applied
+      // changes instead of reporting an error for committed state (#49).
       for (size_t i = 0; i < nvbs; i++) {
         MibValue val;
         if (mibGet(s_vbs[i].name, s_vbs[i].nameLen, &val) != 1) {
           errStatus = SNMP_ERR_GEN_ERR;
           errIndex = (uint32_t)(i + 1);
+          for (size_t j = applied; j > 0; j--) {
+            if (s_hadOld[j - 1])
+              (void)mibSet(s_vbs[j - 1].name, s_vbs[j - 1].nameLen,
+                           &s_oldVals[j - 1]);
+          }
           break;
         }
         int n = encodeMibValue(s_vbValue[i], sizeof s_vbValue[i], &val);
         if (n < 0) {
           errStatus = SNMP_ERR_GEN_ERR;
           errIndex = (uint32_t)(i + 1);
+          for (size_t j = applied; j > 0; j--) {
+            if (s_hadOld[j - 1])
+              (void)mibSet(s_vbs[j - 1].name, s_vbs[j - 1].nameLen,
+                           &s_oldVals[j - 1]);
+          }
           break;
         }
         memcpy(s_outVbs[i].name, s_vbs[i].name,
