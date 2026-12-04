@@ -191,6 +191,16 @@ static void test_oid(void) {
     ok_(berEncodeOid(enc, sizeof enc, ovf, 2) == BER_ERR_OVERFLOW,
         "OID encode rejects first-subidentifier overflow (#38)");
   }
+  // #41: decoder must reject subidentifiers that overflow uint32.
+  {
+    // 0.1 then 5-octet subid 0x90 0x80 0x80 0x80 0x00 (exactly 2^32)
+    uint8_t enc[] = {0x06, 0x06, 0x01, 0x90, 0x80, 0x80, 0x80, 0x00};
+    uint32_t arcs[8];
+    size_t nArcs = 8;
+    size_t pos = 0;
+    ok_(berDecodeOid(enc, sizeof enc, &pos, arcs, &nArcs) == BER_ERR_OVERFLOW,
+        "OID decode rejects subidentifier overflow (#41)");
+  }
 }
 
 static void test_structs(void) {

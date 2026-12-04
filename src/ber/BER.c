@@ -174,7 +174,7 @@ static int subidDecode(const uint8_t* in, size_t max, size_t* pos,
     if (*pos >= max || len >= 5) return BER_ERR_OID;  // > 5 octets = overflow
     uint8_t b = in[(*pos)++];
     len++;
-    if (val > 0x0FFFFFFFu) return BER_ERR_OVERFLOW;
+    if (val > 0x01FFFFFFu) return BER_ERR_OVERFLOW;
     val = (val << 7) | (b & 0x7F);
     if (!(b & 0x80)) break;
   }
