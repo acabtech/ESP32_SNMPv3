@@ -370,13 +370,19 @@ static int mibRegisterSystemInner(void) {
 // --- Tables -----------------------------------------------------------------
 
 static MibTable* findTableFor(const uint32_t* arcs, size_t nArcs) {
+  MibTable* best = NULL;
+  size_t bestLen = 0;
   for (size_t i = 0; i < g_nTables; i++) {
     MibTable* t = &g_tables[i];
     if (nArcs >= t->arcsLen &&
-        memcmp(t->arcs, arcs, t->arcsLen * sizeof arcs[0]) == 0)
-      return t;
+        memcmp(t->arcs, arcs, t->arcsLen * sizeof arcs[0]) == 0) {
+      if (best == NULL || t->arcsLen > bestLen) {  // longest-prefix match
+        best = t;
+        bestLen = t->arcsLen;
+      }
+    }
   }
-  return NULL;
+  return best;
 }
 
 int mibRegisterTableBase(const uint32_t* base, size_t nBase,
@@ -521,8 +527,8 @@ bool mibNoSuchInstance(const uint32_t* arcs, size_t nArcs) {
   }
   for (size_t i = 0; i < g_nTables; i++) {
     const MibTable* t = &g_tables[i];
-    // instance of the table (base.<row>) or an ancestor of the base
-    if (nArcs == t->arcsLen + 1 &&
+    // table instance (base.<row>.*) or an ancestor of the base
+    if (nArcs > t->arcsLen &&
         memcmp(arcs, t->arcs, t->arcsLen * sizeof arcs[0]) == 0)
       return true;
     if (nArcs <= t->arcsLen &&

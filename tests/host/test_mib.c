@@ -245,6 +245,13 @@ int test_mib(void) {
         "register: later inserts return post-sort indices (#17)");
   }
 
+  // #47: OID nested deeper under a dynamic table row is noSuchInstance.
+  {
+    uint32_t qDeep[] = {1,3,6,1,4,1,67018,30,1,999};  // kTbl2.<row>.extra
+    ok_(mibNoSuchInstance(qDeep, 10),
+        "tables: noSuchInstance for nested table OID (#47)");
+  }
+
   printf("  %d checks, %d failures\n", checks, fails);
   return fails;
 }
