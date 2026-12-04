@@ -692,10 +692,15 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
         errIndex = (uint32_t)(i + 1);
       }
     }
+    // Snapshot every pre-SET value BEFORE applying any changes so rollback
+    // restores the original state even when the same OID appears twice.
+    if (errStatus == SNMP_ERR_NO_ERROR) {
+      for (size_t i = 0; i < nvbs; i++) {
+        s_hadOld[i] = (mibGet(s_vbs[i].name, s_vbs[i].nameLen, &s_oldVals[i]) == 1);
+      }
+    }
     size_t applied = 0;
     for (size_t i = 0; i < nvbs && errStatus == SNMP_ERR_NO_ERROR; i++) {
-      if (mibGet(s_vbs[i].name, s_vbs[i].nameLen, &s_oldVals[i]) == 1)
-        s_hadOld[i] = true;
       int mr = mibSet(s_vbs[i].name, s_vbs[i].nameLen, &s_setVals[i]);
       if (mr != MIB_SET_APPLIED) {
         errStatus = setStatusFor(mr);

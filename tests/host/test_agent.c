@@ -604,6 +604,44 @@ static void test_m2(void) {
           memcmp(after.octets, before.octets, before.octetsLen) == 0,
           "SET-atomic: sysName unchanged after failed multi-varbind SET");
     }
+
+    // 9j) duplicate OID in one SET: snapshot originals before applying, so a
+    // later failure rolls back to the original value (#42).
+    {
+      const uint32_t kName[9]   = {1, 3, 6, 1, 2, 1, 1, 5, 0};
+      const uint32_t kReject[10]= {1, 3, 6, 1, 4, 1, 67018, 99, 1, 0};
+      uint8_t nameVal1[16], nameVal2[16], rejVal[8];
+      int nvt1 = berEncodeOctetString(nameVal1, sizeof nameVal1, (const uint8_t*)"first", 5);
+      int nvt2 = berEncodeOctetString(nameVal2, sizeof nameVal2, (const uint8_t*)"second", 6);
+      int rvt = berEncodeInt32(rejVal, sizeof rejVal, 1234);
+      BerVarbind vbs3[3];
+      memset(vbs3, 0, sizeof vbs3);
+      memcpy(vbs3[0].name, kName, sizeof kName);
+      vbs3[0].nameLen = 9; vbs3[0].valueTlv = nameVal1; vbs3[0].valueLen = (size_t)nvt1;
+      memcpy(vbs3[1].name, kName, sizeof kName);
+      vbs3[1].nameLen = 9; vbs3[1].valueTlv = nameVal2; vbs3[1].valueLen = (size_t)nvt2;
+      memcpy(vbs3[2].name, kReject, sizeof kReject);
+      vbs3[2].nameLen = 10; vbs3[2].valueTlv = rejVal; vbs3[2].valueLen = (size_t)rvt;
+      size_t pl2 = (size_t)berEncodePdu(pdu, sizeof pdu, BER_TAG_SET_REQ,
+                                        4343, 0, 0, vbs3, 3);
+      MibValue before;
+      ok_(mibGet(kName, 9, &before) == 1, "SET-dup-oid: read sysName before");
+      size_t rl2 = makeRequest(req, sizeof req, 911, 65507, 0x07,
+                               V_M2_BOOTS, V_M2_REQ_TIME, "telemetry", pdu, pl2);
+      res = agentProcess(&s_agent, req, rl2, V_M2_PROC_MS, s_out, sizeof s_out, &n);
+      uint8_t pduTag; uint32_t reqId, status, idx;
+      BerVarbind rvbs[4]; size_t rnvbs = 0;
+      uint8_t plain[600]; size_t plainLen = 0;
+      ok_(res == AGENT_RESPONSE && inspectResponse(s_out, n, &pduTag, &reqId,
+          &status, &idx, rvbs, 4, &rnvbs, plain, &plainLen) == 0,
+          "SET-dup-oid: parses");
+      ok_(status == SNMP_ERR_WRONG_VALUE && idx == 3, "SET-dup-oid: wrongValue@3");
+      MibValue after;
+      ok_(mibGet(kName, 9, &after) == 1, "SET-dup-oid: read sysName after");
+      ok_(after.type == MIB_T_OCTETS && after.octetsLen == before.octetsLen &&
+          memcmp(after.octets, before.octets, before.octetsLen) == 0,
+          "SET-dup-oid: original restored after failed SET (#42)");
+    }
   }
 
   // 10) response to a noAuth request from a KNOWN user -> UnsupportedSecLevels
