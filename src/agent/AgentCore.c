@@ -675,6 +675,9 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
         }
       }
     }
+    // RFC 3416 §4.2.3: tooBig if response would exceed varbind capacity.
+    if (nvbOut == AGENT_MAX_VBS && errStatus == SNMP_ERR_NO_ERROR)
+      errStatus = SNMP_ERR_TOO_BIG;
   } else if (pduTag == BER_TAG_SET_REQ) {
     // Atomic SET (RFC 3416 §4.2.5): decode/validate all varbinds, snapshot
     // current values, then apply in order. On any failure restore the prefix
