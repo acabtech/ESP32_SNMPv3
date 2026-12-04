@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MIB_MAX_LEAVES 64
+#define MIB_MAX_LEAVES 32
 #define MIB_MAX_TABLES 4
 
 typedef struct {

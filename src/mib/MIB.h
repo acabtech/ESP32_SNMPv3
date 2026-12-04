@@ -27,7 +27,11 @@ extern "C" {
 #endif
 
 #define MIB_OCTETS_MAX 128
-#define MIB_ARCS_MAX   64
+// Memory layout: 32 arcs per OID/value is enough for SNMPv2 in practice and
+// halves the .bss of g_leaves/MibValue (each arc is 4 B) so the agent links
+// on ESP32-S2's smaller dram0_0_seg. Wire-level BER_OID_MAX_ARCS (64) is
+// unaffected; names longer than this simply can't match registered objects.
+#define MIB_ARCS_MAX   32
 
 // --- Value model ------------------------------------------------------------
 typedef enum {
