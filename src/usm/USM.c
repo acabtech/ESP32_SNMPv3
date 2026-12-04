@@ -32,23 +32,24 @@ int usmLimitPassphrase(const uint8_t* phrase, size_t len,
 // digest1 = SHA-256( passphrase repeated to 1,048,576 octets )
 // (RFC 3414 §A.2.2 / RFC 7860 §9.3), computed in 64-octet ring steps with
 // constant memory — mirrors pysnmp's localkey.hashPassphrase exactly
-// (16384 iterations x 64 octets).
-static void usmHashPassphrase(const uint8_t* pass, size_t plen,
-                              uint8_t out[32]) {
+// (16384 iterations x 64 octets). Returns USM_ERR_OK / USM_ERR_CRYPTO.
+static int usmHashPassphrase(const uint8_t* pass, size_t plen,
+                             uint8_t out[32]) {
   // RFC 3414 §A.2.2 / RFC 7860 §9.3: hash the virtual ring of the passphrase
   // repeated to 1,048,576 octets, in 64-octet windows (16384 iterations),
   // constant memory. Mirrors pysnmp's localkey.hashPassphrase exactly — the
   // wrap is per-byte, so short passphrases are handled too.
   CryptoSha256Ctx c;
-  crypto_sha256_init(&c);
+  if (crypto_sha256_init(&c) != 0) return USM_ERR_CRYPTO;
   uint8_t win[64];
   size_t mark = 0;
   for (int cnt = 0; cnt < 16384; cnt++) {
     for (int i = 0; i < 64; i++) win[i] = pass[(mark + (size_t)i) % plen];
-    crypto_sha256_update(&c, win, 64);
+    if (crypto_sha256_update(&c, win, 64) != 0) return USM_ERR_CRYPTO;
     mark += 64;
   }
-  crypto_sha256_final(&c, out);
+  if (crypto_sha256_final(&c, out) != 0) return USM_ERR_CRYPTO;
+  return USM_ERR_OK;
 }
 
 // Ku = SHA-256( digest1 || engineId || digest1 )  -> 32 octets
@@ -58,13 +59,14 @@ int usmKeyLocalize(const uint8_t* passphrase, size_t passLen,
   if (passphrase == NULL || passLen == 0 || passLen > 1024)
     return USM_ERR_BAD_USERNAME;
   uint8_t d1[32];
-  usmHashPassphrase(passphrase, passLen, d1);
+  if (usmHashPassphrase(passphrase, passLen, d1) != USM_ERR_OK)
+    return USM_ERR_CRYPTO;
   CryptoSha256Ctx c;
-  crypto_sha256_init(&c);
-  crypto_sha256_update(&c, d1, sizeof d1);
-  crypto_sha256_update(&c, engineId, engineIdLen);
-  crypto_sha256_update(&c, d1, sizeof d1);
-  crypto_sha256_final(&c, kuOut);
+  if (crypto_sha256_init(&c) != 0) return USM_ERR_CRYPTO;
+  if (crypto_sha256_update(&c, d1, sizeof d1) != 0) return USM_ERR_CRYPTO;
+  if (crypto_sha256_update(&c, engineId, engineIdLen) != 0) return USM_ERR_CRYPTO;
+  if (crypto_sha256_update(&c, d1, sizeof d1) != 0) return USM_ERR_CRYPTO;
+  if (crypto_sha256_final(&c, kuOut) != 0) return USM_ERR_CRYPTO;
   return USM_ERR_OK;
 }
 
@@ -74,7 +76,7 @@ int usmHmacSha256(const uint8_t* key, size_t keyLen,
                   uint8_t out[SNMPV3_SHA256_KEY]) {
   uint8_t k[64];
   if (keyLen > 64) {
-    crypto_sha256(key, keyLen, k);
+    if (crypto_sha256(key, keyLen, k) != 0) return USM_ERR_CRYPTO;
     memset(k + 32, 0, 32);
   } else {
     memcpy(k, key, keyLen);
@@ -86,15 +88,15 @@ int usmHmacSha256(const uint8_t* key, size_t keyLen,
 
   uint8_t inner[32];
   CryptoSha256Ctx c;
-  crypto_sha256_init(&c);
-  crypto_sha256_update(&c, ipad, 64);
-  crypto_sha256_update(&c, msg, msgLen);
-  crypto_sha256_final(&c, inner);
+  if (crypto_sha256_init(&c) != 0) return USM_ERR_CRYPTO;
+  if (crypto_sha256_update(&c, ipad, 64) != 0) return USM_ERR_CRYPTO;
+  if (crypto_sha256_update(&c, msg, msgLen) != 0) return USM_ERR_CRYPTO;
+  if (crypto_sha256_final(&c, inner) != 0) return USM_ERR_CRYPTO;
 
-  crypto_sha256_init(&c);
-  crypto_sha256_update(&c, opad, 64);
-  crypto_sha256_update(&c, inner, sizeof inner);
-  crypto_sha256_final(&c, out);
+  if (crypto_sha256_init(&c) != 0) return USM_ERR_CRYPTO;
+  if (crypto_sha256_update(&c, opad, 64) != 0) return USM_ERR_CRYPTO;
+  if (crypto_sha256_update(&c, inner, sizeof inner) != 0) return USM_ERR_CRYPTO;
+  if (crypto_sha256_final(&c, out) != 0) return USM_ERR_CRYPTO;
   return USM_ERR_OK;
 }
 
@@ -111,7 +113,8 @@ static int usmAesCfb(const uint8_t key[16], uint8_t iv[16],
   size_t off = 0;
   while (off < len) {
     uint8_t ks[16];
-    crypto_aes128_enc(key, feedback, ks);
+    // Abort the message on backend failure rather than emit corrupted output.
+    if (crypto_aes128_enc(key, feedback, ks) != 0) return USM_ERR_CRYPTO;
     size_t chunk = (len - off < 16) ? (len - off) : 16;
     for (size_t i = 0; i < chunk; i++) out[off + i] = (uint8_t)(in[off + i] ^ ks[i]);
     if (chunk == 16) {   // full block: next feedback = this ciphertext block

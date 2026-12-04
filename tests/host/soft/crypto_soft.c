@@ -52,30 +52,32 @@ static void sha256_block(sha256_soft* s, const uint8_t* p) {
   s->h[4] += e; s->h[5] += f; s->h[6] += g; s->h[7] += h;
 }
 
-void crypto_sha256_init(CryptoSha256Ctx* ctx) {
+int crypto_sha256_init(CryptoSha256Ctx* ctx) {
   sha256_soft s = {
     {0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
      0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19},
     0, {0}, 0
   };
   memcpy(ctx->blob, &s, sizeof s);
+  return 0;
 }
 
-void crypto_sha256_update(CryptoSha256Ctx* ctx, const uint8_t* in, size_t len) {
+int crypto_sha256_update(CryptoSha256Ctx* ctx, const uint8_t* in, size_t len) {
   sha256_soft* s = (sha256_soft*)&ctx->blob[0];
   s->totalBits += (uint64_t)len * 8;
   if (s->bufLen != 0) {
     size_t need = 64 - s->bufLen;
-    if (len < need) { memcpy(s->buf + s->bufLen, in, len); s->bufLen += len; return; }
+    if (len < need) { memcpy(s->buf + s->bufLen, in, len); s->bufLen += len; return 0; }
     memcpy(s->buf + s->bufLen, in, need);
     sha256_block(s, s->buf);
     in += need; len -= need; s->bufLen = 0;
   }
   while (len >= 64) { sha256_block(s, in); in += 64; len -= 64; }
   if (len != 0) { memcpy(s->buf, in, len); s->bufLen = len; }
+  return 0;
 }
 
-void crypto_sha256_final(CryptoSha256Ctx* ctx, uint8_t out[32]) {
+int crypto_sha256_final(CryptoSha256Ctx* ctx, uint8_t out[32]) {
   sha256_soft* s = (sha256_soft*)&ctx->blob[0];
   uint64_t bits = s->totalBits;
   s->buf[s->bufLen++] = 0x80;
@@ -94,13 +96,15 @@ void crypto_sha256_final(CryptoSha256Ctx* ctx, uint8_t out[32]) {
     out[i * 4 + 2] = (uint8_t)(s->h[i] >> 8);
     out[i * 4 + 3] = (uint8_t)(s->h[i]);
   }
+  return 0;
 }
 
-void crypto_sha256(const uint8_t* in, size_t len, uint8_t out[32]) {
+int crypto_sha256(const uint8_t* in, size_t len, uint8_t out[32]) {
   CryptoSha256Ctx c;
   crypto_sha256_init(&c);
   crypto_sha256_update(&c, in, len);
   crypto_sha256_final(&c, out);
+  return 0;
 }
 
 // ===========================================================================
@@ -184,7 +188,7 @@ static void inv_mix_columns(uint8_t st[16]) {
   }
 }
 
-void crypto_aes128_enc(const uint8_t key[16], const uint8_t in[16], uint8_t out[16]) {
+int crypto_aes128_enc(const uint8_t key[16], const uint8_t in[16], uint8_t out[16]) {
   uint8_t w[176];
   key_expand(key, w);
   uint8_t st[16];
@@ -200,9 +204,10 @@ void crypto_aes128_enc(const uint8_t key[16], const uint8_t in[16], uint8_t out[
   shift_rows(st);
   add_round_key(st, w + 160);
   memcpy(out, st, 16);
+  return 0;
 }
 
-void crypto_aes128_dec(const uint8_t key[16], const uint8_t in[16], uint8_t out[16]) {
+int crypto_aes128_dec(const uint8_t key[16], const uint8_t in[16], uint8_t out[16]) {
   uint8_t w[176];
   key_expand(key, w);
   uint8_t st[16];
@@ -218,4 +223,5 @@ void crypto_aes128_dec(const uint8_t key[16], const uint8_t in[16], uint8_t out[
   inv_sub_bytes(st);
   add_round_key(st, w);
   memcpy(out, st, 16);
+  return 0;
 }

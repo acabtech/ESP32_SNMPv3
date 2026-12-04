@@ -48,7 +48,7 @@ typedef enum {
   USM_ERR_NOT_IN_TIME  = -5,
   USM_ERR_BAD_ENGINE   = -6,   // unknownEngineID / wrongEngineID
   USM_ERR_DROPPED      = -7,   // msgID replay / maxSize / internal
-  USM_ERR_CRYPTO       = -8,   // backend failure (never on mbedtls/HW)
+  USM_ERR_CRYPTO       = -8,   // crypto backend failure (e.g. mbedtls error)
 } UsmError;
 
 // --- Passphrase & key derivation (RFC 3414 §A, RFC 7860 §9.3) --------------
