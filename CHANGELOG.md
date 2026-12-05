@@ -2,6 +2,46 @@
 
 All notable changes to ESP32-SNMPv3-Agent. Format: Keep a Changelog 1.1.
 
+## [0.1.4] — 2026-12-06
+
+Patch release: correctness and hardening fixes on top of 0.1.3; no API
+changes. (Also includes fixes merged after the `v0.1.3` tag.)
+
+### Fixed
+- **BER hardening.** Bounds-check BER length octets; reject MIB table
+  bases without a row; size BER OID and varbind buffers for the maximum arc
+  count (#18, #20); require output capacity before writing the first two
+  OID arcs (#36); accept a 5-octet `0x00`-prefixed unsigned INTEGER form
+  (#37); reject first-subidentifier overflow (#38); reject OID subidentifier
+  values that overflow `uint32` (#41); avoid signed-shift UB; keep
+  request-ids for multi-varbind requests.
+- **MIB.** Return the post-sort leaf index after registration (#17); reject
+  `NULL` getters in `mibRegisterCtx` (#22); bound scans/copies in MIB
+  setters, incl. `mibSetSystemText` off-by-one (#23, #24); reject MIB table
+  bases without a row; `mibNext()` no longer skips rows across multiple
+  dynamic tables; match tables by longest registered base prefix (#43);
+  report `noSuchInstance` for OIDs nested under dynamic table rows (#47).
+- **Agent.** `begin()` fails when startup persistence (engineBoots /
+  engineID) cannot be saved (#19, #21); bound `agentAddUser` name handling
+  (#23); constant-time comparison for USM HMAC verification (#35); make
+  SET atomic — snapshot all values before applying any, roll back on any
+  error including post-commit read-back/encode failure (#42, #49);
+  `tooBig` when GETBULK output exceeds varbind capacity (#48); enforce
+  authPriv-only, atomic SET, accept inform-ACK varbinds.
+- **USM / crypto (ESP32 backend).** Check `mbedtls_aes_setkey_enc/dec`
+  and `mbedtls_aes_crypt_ecb` returns, leave output untouched on failure,
+  abort with `USM_ERR_CRYPTO` (#44); `crypto_sha256_*` return `int`, check
+  all mbedTLS SHA-256 returns, propagate `USM_ERR_CRYPTO` (#46);
+  constant-time MAC verify.
+
+### Changed
+- **Memory layout for ESP32-S2.** `MIB_ARCS_MAX` 64 → 32,
+  `MIB_MAX_LEAVES` 64 → 32; `minimal_authpriv` links on ESP32-S2
+  (`dram0_0_seg` no longer overflows) and classic ESP32 (#45). Wire-level
+  `BER_OID_MAX_ARCS` (64) unchanged.
+- Version bump 0.1.3 → 0.1.4 in `library.properties`; header comments
+  updated.
+
 ## [0.1.3] — 2026-11-05
 
 ### Added (documentation site)
