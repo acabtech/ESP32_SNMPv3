@@ -114,13 +114,20 @@ int berEncodeUint32(uint8_t* out, size_t cap, uint32_t v) {
 }
 
 int berEncodeUintTagged(uint8_t* out, size_t cap, uint8_t tag, uint32_t v) {
-  // Counter32/Unsigned32/TimeTicks are implicit-width 4-octet SMI types
-  // (RFC 2578 §7.10): emit the full 4 bytes so parsers never misread a
-  // high-bit value as negative. (INTEGER, by contrast, uses minimal
-  // two's-complement encoding via berEncodeInt32.)
-  uint8_t body[4];
-  for (int i = 0; i < 4; i++) body[i] = (uint8_t)(v >> (24 - 8 * i));
-  return berEncodeTlv(out, cap, tag, body, 4);
+  // Counter32/Unsigned32/TimeTicks are IMPLICIT INTEGER (0..4294967295)
+  // (RFC 2578 §7.10), so their content follows INTEGER rules: when the top
+  // bit of the value is set, a leading 0x00 octet keeps it positive on the
+  // wire — exactly the 5-octet form berDecodeUint32 accepts. Without the
+  // pad, RFC-compliant managers would read e.g. TimeTicks 2500000000 as a
+  // negative two's-complement value.
+  uint8_t body[5];
+  size_t n = 0;
+  if (v >= 0x80000000u) body[n++] = 0x00;   // sign pad: value stays positive
+  body[n++] = (uint8_t)(v >> 24);
+  body[n++] = (uint8_t)(v >> 16);
+  body[n++] = (uint8_t)(v >> 8);
+  body[n++] = (uint8_t)v;
+  return berEncodeTlv(out, cap, tag, body, n);
 }
 
 int berDecodeUint32(const uint8_t* in, size_t max, size_t* pos, uint32_t* v) {
@@ -341,7 +348,7 @@ int berDecodePdu(const uint8_t* in, size_t max, size_t* pos,
   size_t vbEnd = vbOff + vbLen;
   size_t n = 0;
   while (vbOff < vbEnd) {
-    if (n >= maxVbs) return BER_ERR_OVERFLOW;
+    if (n >= maxVbs) return BER_ERR_TOO_MANY_VBS;
     size_t nameLen = BER_OID_MAX_ARCS;
     r = berDecodeVarbind(in, vbEnd, &vbOff,
                          vbs[n].name, &nameLen,

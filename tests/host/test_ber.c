@@ -199,7 +199,7 @@ static void test_structs(void) {
     pos = 0; nOut = 0;
     r = berDecodePdu(buf, (size_t)n, &pos, &tag, &rid, &st, &ix,
                      out, 1, &nOut);
-    ok_(r == BER_ERR_OVERFLOW, "PDU decode still reports varbind overflow");
+    ok_(r == BER_ERR_TOO_MANY_VBS, "PDU decode still reports varbind overflow");
   }
 
   // scopedPDU roundtrip
