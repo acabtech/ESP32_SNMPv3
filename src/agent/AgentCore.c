@@ -599,6 +599,21 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
   r = decodeIncomingPdu(s_plain, plainLen, &pduTag, &reqId, &status, &idx,
                         s_vbs, AGENT_MAX_VBS, &nvbs);
   if (r < 0) {
+    if (r == BER_ERR_TOO_MANY_VBS) {
+      // The message authenticated fine — the varbind list just exceeds the
+      // agent's capacity (issue #50). Answer with a tooBig Response echoing
+      // the request-id (reqId was parsed by the PDU header decode) instead
+      // of misreporting a decryption failure (RFC 3416 §4.2.1).
+      r = berEncodePdu(s_pdu, sizeof s_pdu, BER_TAG_RESPONSE, reqId,
+                       SNMP_ERR_TOO_BIG, 0, NULL, 0);
+      if (r < 0) return AGENT_ERR_DROP;
+      size_t nOut = 0;
+      if (assembleMessage(s, user, msgId, (uint8_t)(flags & 0x03),
+                          s_pdu, (size_t)r, out, cap, &nOut) < 0)
+        return AGENT_ERR_DROP;
+      *outLen = nOut;
+      return AGENT_RESPONSE;
+    }
     // garbage after decrypt (or malformed plaintext)
     if (wantPriv) {
       s->stats[5]++;
@@ -754,7 +769,13 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
     for (size_t i = 0; i < nvbs; i++) {
       if (echoVarbind(&s_vbs[i], s_plain, &s_outVbs[i],
                       s_vbValue[i], sizeof s_vbValue[i]) < 0) {
-        return AGENT_ERR_DROP;
+        // Echo buffer too small for this request varbind's value TLV
+        // (issue #52): fall back to a tooBig response with an empty varbind
+        // list — the same fallback used for oversized normal responses —
+        // rather than dropping the error response entirely.
+        errStatus = SNMP_ERR_TOO_BIG;
+        nvbOut = 0;
+        break;
       }
       nvbOut++;
     }

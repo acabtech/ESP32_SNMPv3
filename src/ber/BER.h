@@ -62,7 +62,8 @@ typedef enum {
   BER_ERR_LENGTH    = -2,   // indefinite/non-minimal/oversized length
   BER_ERR_OVERFLOW  = -3,
   BER_ERR_OID       = -4,
-  BER_ERR_TYPE      = -5
+  BER_ERR_TYPE      = -5,
+  BER_ERR_TOO_MANY_VBS = -6   // varbind count exceeds the caller's array
 } BerError;
 
 // Max arcs in a varbind name (more than enough for IANA OIDs).
