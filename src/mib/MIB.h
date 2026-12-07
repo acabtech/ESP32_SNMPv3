@@ -84,6 +84,23 @@ int mibRegisterInt32(const char* dottedOid,
                      int32_t (*getter)(void),
                      bool (*setter)(int32_t value));
 
+// Convenience for sketches: read-only scalars of the SNMPv2-SMI application
+// types (the core encodes the proper BER tag per type):
+//   mibRegisterUint32    -> Unsigned32 / Gauge32   (BER 0x42)
+//   mibRegisterCounter32 -> Counter32              (BER 0x41)
+//   mibRegisterTimeTicks -> TimeTicks              (BER 0x43)
+//   mibRegisterOctets    -> OCTET STRING           (BER 0x04)
+// The Octets getter copies its payload into out (cap given) and returns the
+// octet count; if the value does not fit, return a length > cap and the GET
+// fails with genErr.
+// Each returns the leaf index (>= 0) or -1 when full / duplicate / malformed
+// / getter NULL.
+int mibRegisterUint32(const char* dottedOid, uint32_t (*getter)(void));
+int mibRegisterCounter32(const char* dottedOid, uint32_t (*getter)(void));
+int mibRegisterTimeTicks(const char* dottedOid, uint32_t (*getter)(void));
+int mibRegisterOctets(const char* dottedOid,
+                      size_t (*getter)(char* out, size_t cap));
+
 // --- Dispatch primitives (used by the agent core) ---------------------------
 // Exact instance lookup; fills *out with the current value.
 // Returns 1 on hit, 0 when the OID is not registered, -1 on getter failure.

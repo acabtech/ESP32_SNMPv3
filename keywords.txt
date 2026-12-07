@@ -4,6 +4,10 @@ begin	KEYWORD2
 addUser	KEYWORD2
 setEngineId	KEYWORD2
 registerScalar	KEYWORD2
+registerUintScalar	KEYWORD2
+registerCounter32	KEYWORD2
+registerTimeTicks	KEYWORD2
+registerStringScalar	KEYWORD2
 registerTable	KEYWORD2
 setTrapManager	KEYWORD2
 sendTrap	KEYWORD2

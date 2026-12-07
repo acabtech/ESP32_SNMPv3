@@ -36,6 +36,26 @@ static bool app_set(int32_t v) { if (v > 1000) return false; g_appVal = v; retur
 static int32_t app2_get(void) { return 42; }
 static bool app2_set(int32_t v) { (void)v; return false; }   // always rejects
 
+// typed app scalars
+static uint32_t u32_get(void) { return 0xDEADBEEFu; }
+static uint32_t ctr_get(void) { return 4294967295u; }   // Counter32 max
+static uint32_t tt_get(void)  { return 987654321u; }
+static size_t oct_get(char* out, size_t cap) {
+  const char* s = "hello, snmp";
+  size_t n = strlen(s);
+  if (n >= cap) return cap + 1;               // did not fit -> genErr
+  memcpy(out, s, n);
+  return n;
+}
+static bool g_octFail = false;                // on-demand genErr for oct_big
+static size_t oct_big_get(char* out, size_t cap) {
+  (void)out;
+  if (g_octFail) return cap + 1;              // never fits -> genErr
+  const char* s = "ovr";
+  memcpy(out, s, 3);
+  return 3;
+}
+
 int test_mib(void) {
   printf("== MIB registry ==\n");
 
@@ -115,6 +135,52 @@ int test_mib(void) {
   uint32_t kNo[] = {1,3,6,1,4,1,67018,99,9,0};
   ok_(mibSet(kNo, 10, &in) == MIB_SET_NO_SUCH, "app: unknown OID");
 
+  // --- typed app scalars (Uint32 / Counter32 / TimeTicks / Octets) ---
+  ok_(mibRegisterUint32("1.3.6.1.4.1.67018.11.1.0", u32_get) >= 0,
+      "typed: register uint32");
+  ok_(mibRegisterCounter32("1.3.6.1.4.1.67018.11.2.0", ctr_get) >= 0,
+      "typed: register counter32");
+  ok_(mibRegisterTimeTicks("1.3.6.1.4.1.67018.11.3.0", tt_get) >= 0,
+      "typed: register timeticks");
+  ok_(mibRegisterOctets("1.3.6.1.4.1.67018.11.4.0", oct_get) >= 0,
+      "typed: register octets");
+  ok_(mibRegisterUint32("1.3.6.1.4.1.67018.11.1.0", u32_get) == -1,
+      "typed: duplicate rejected");
+  ok_(mibRegisterUint32("1.3.6.1.4.1.67018.11.5.0", NULL) == -1,
+      "typed: getter NULL rejected");
+  ok_(mibRegisterCounter32("1.3.6.1.4.1.67018.11.1.0", ctr_get) == -1,
+      "typed: dup across types rejected");
+  ok_(mibRegisterUint32("1.3.6.1.4.1.67018.11.bad", u32_get) == -1,
+      "typed: malformed OID rejected");
+
+  uint32_t kU[] = {1,3,6,1,4,1,67018,11,1,0};
+  ok_(mibGet(kU, 10, &v) == 1 && v.type == MIB_T_UINT32 &&
+      v.u32 == 0xDEADBEEFu, "typed: get uint32");
+  uint32_t kC[] = {1,3,6,1,4,1,67018,11,2,0};
+  ok_(mibGet(kC, 10, &v) == 1 && v.type == MIB_T_COUNTER32 &&
+      v.u32 == 4294967295u, "typed: get counter32 max");
+  uint32_t kT[] = {1,3,6,1,4,1,67018,11,3,0};
+  ok_(mibGet(kT, 10, &v) == 1 && v.type == MIB_T_TIMETICKS &&
+      v.u32 == 987654321u, "typed: get timeticks");
+  uint32_t kS[] = {1,3,6,1,4,1,67018,11,4,0};
+  ok_(mibGet(kS, 10, &v) == 1 && v.type == MIB_T_OCTETS &&
+      v.octetsLen == strlen("hello, snmp") &&
+      memcmp(v.octets, "hello, snmp", v.octetsLen) == 0, "typed: get octets");
+  in.type = MIB_T_UINT32; in.u32 = 1;
+  ok_(mibSet(kU, 10, &in) == MIB_SET_READ_ONLY, "typed: set rejected (RO)");
+
+  // Truncation: getter reports it could not fit -> GET fails (genErr path).
+  // The leaf stays registered with a valid value (clear flag) so the shared
+  // MIB walks in later suites remain healthy; the failure mode is toggled.
+  ok_(mibRegisterOctets("1.3.6.1.4.1.67018.11.6.0", oct_big_get) >= 0,
+      "typed: register oversize octets");
+  uint32_t kOvr[] = {1,3,6,1,4,1,67018,11,6,0};
+  g_octFail = true;
+  ok_(mibGet(kOvr, 10, &v) == -1, "typed: oversize octets -> genErr");
+  g_octFail = false;
+  ok_(mibGet(kOvr, 10, &v) == 1 && v.type == MIB_T_OCTETS && v.octetsLen == 3,
+      "typed: oversize octets recovers");
+
   // Register the dynamic table here so ordering checks below include it.
   uint32_t kTbl[] = {1,3,6,1,4,1,67018,20};
   ok_(mibRegisterTableBase(kTbl, 8, tbl_rows, tbl_cell) >= 0, "table: register");
@@ -137,9 +203,14 @@ int test_mib(void) {
   ok_(mibNext(qMid, 10, nxt, &nxtLen) == 1 && nxtLen == 10 &&
       nxt[8] == 3, "next: 10.2.0 -> 10.3.0");
   uint32_t qLast[] = {1,3,6,1,4,1,67018,10,3,0};
-  // The dynamic table row 1 (1.3.6.1.4.1.67018.20.1) is the next instance.
-  ok_(mibNext(qLast, 10, nxt, &nxtLen) == 1 && nxtLen == 9 &&
-      nxt[7] == 20 && nxt[8] == 1, "next: app subtree -> table row 1");
+  // The typed app scalars (.11.*) follow the app subtree; the dynamic table
+  // row 1 (1.3.6.1.4.1.67018.20.1) follows them.
+  ok_(mibNext(qLast, 10, nxt, &nxtLen) == 1 && nxtLen == 10 &&
+      nxt[7] == 11 && nxt[8] == 1 && nxt[9] == 0,
+      "next: app subtree -> typed scalar");
+  uint32_t qTypedLast[] = {1,3,6,1,4,1,67018,11,6,0};
+  ok_(mibNext(qTypedLast, 10, nxt, &nxtLen) == 1 && nxtLen == 9 &&
+      nxt[7] == 20 && nxt[8] == 1, "next: typed subtree -> table row 1");
   // exact: from the LAST registered leaf overall -> endOfMibView is covered
   // by the agent bulk test; here verify parent navigation:
   uint32_t qUnder[] = {1,3,6,1,4,1,67018,10,1};   // instance-less parent

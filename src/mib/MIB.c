@@ -26,15 +26,26 @@ typedef struct {
   int32_t (*cell)(size_t row, size_t col);
 } MibTable;
 
-typedef struct {  // closure for the public int32 scalar API
-  int32_t (*getter)(void);
-  bool (*setter)(int32_t value);
-} Int32Ctx;
+typedef struct {  // closure for the public scalar APIs
+  union {
+    struct {
+      int32_t (*getter)(void);
+      bool (*setter)(int32_t value);
+    } i32;
+    struct {  // Unsigned32 / Counter32 / TimeTicks (read-only)
+      uint32_t (*getter)(void);
+      MibType  type;
+    } u32;
+    struct {  // OCTET STRING (read-only)
+      size_t (*getter)(char* out, size_t cap);
+    } str;
+  } fn;
+} AppCtx;
 
 static MibLeaf  g_leaves[MIB_MAX_LEAVES];
 static size_t   g_nLeaves;
-static Int32Ctx g_i32ctx[MIB_MAX_LEAVES];
-static size_t   g_nI32ctx;
+static AppCtx   g_appctx[MIB_MAX_LEAVES];
+static size_t   g_nAppctx;
 
 static MibTable g_tables[MIB_MAX_TABLES];
 static size_t   g_nTables;
@@ -130,38 +141,99 @@ int mibRegister(const uint32_t* arcs, size_t nArcs, MibType type,
 
 static bool int32GetWrap(void* ctx, MibValue* out);
 static bool int32SetWrap(void* ctx, const MibValue* in);
+static int appRegister(const char* dottedOid, MibType type,
+                       MibGetFn get, MibSetFn set, AppCtx* c);
 
 int mibRegisterInt32(const char* dottedOid,
                      int32_t (*getter)(void),
                      bool (*setter)(int32_t value)) {
-  uint32_t arcs[MIB_ARCS_MAX];
-  int n = mibParseOid(dottedOid, arcs, MIB_ARCS_MAX);
-  if (n < 0) return -1;
-  if (getter == NULL) return -1;   // a getter is mandatory
-  if (g_nI32ctx >= MIB_MAX_LEAVES) return -1;
-  if (findExact(arcs, (size_t)n) != NULL) return -1;
-
-  Int32Ctx* ctx = &g_i32ctx[g_nI32ctx++];
-  ctx->getter = getter;
-  ctx->setter = setter;
-  int r = mibRegisterCtx(arcs, (size_t)n, MIB_T_INT32,
-                         int32GetWrap, setter ? int32SetWrap : NULL, ctx);
-  if (r < 0) { g_nI32ctx--; return -1; }
-  return r;
+  if (dottedOid == NULL || getter == NULL) return -1;   // getter is mandatory
+  if (g_nAppctx >= MIB_MAX_LEAVES) return -1;
+  AppCtx* c = &g_appctx[g_nAppctx];
+  c->fn.i32.getter = getter;
+  c->fn.i32.setter = setter;   // NULL == read-only
+  return appRegister(dottedOid, MIB_T_INT32, int32GetWrap,
+                     setter ? int32SetWrap : NULL, c);
 }
 
 // --- Wrapper closures -------------------------------------------------------
 
 static bool int32GetWrap(void* ctx, MibValue* out) {
-  Int32Ctx* c = (Int32Ctx*)ctx;
+  AppCtx* c = (AppCtx*)ctx;
   out->type = MIB_T_INT32;
-  out->u32 = (uint32_t)c->getter();
+  out->u32 = (uint32_t)c->fn.i32.getter();
   return true;
 }
 
 static bool int32SetWrap(void* ctx, const MibValue* in) {
-  Int32Ctx* c = (Int32Ctx*)ctx;
-  return c->setter((int32_t)in->u32);
+  AppCtx* c = (AppCtx*)ctx;
+  return c->fn.i32.setter((int32_t)in->u32);
+}
+
+static bool u32GetWrap(void* ctx, MibValue* out) {
+  AppCtx* c = (AppCtx*)ctx;
+  out->type = c->fn.u32.type;
+  out->u32 = c->fn.u32.getter();
+  return true;
+}
+
+static bool octetsGetWrap(void* ctx, MibValue* out) {
+  AppCtx* c = (AppCtx*)ctx;
+  out->type = MIB_T_OCTETS;
+  size_t n = c->fn.str.getter((char*)out->octets, sizeof out->octets);
+  // Contract: the getter returns the octet count it copied, or a value
+  // > cap when the payload did not fit (GET then fails with genErr).
+  if (n > sizeof out->octets) return false;
+  out->octetsLen = n;
+  return true;
+}
+
+// Shared body of the sketch-facing scalar registrations: parse, duplicate
+// check, pool slot, register. `c` must already point at the reserved slot
+// g_appctx[g_nAppctx] with its fields filled in.
+static int appRegister(const char* dottedOid, MibType type,
+                       MibGetFn get, MibSetFn set, AppCtx* c) {
+  uint32_t arcs[MIB_ARCS_MAX];
+  int n = mibParseOid(dottedOid, arcs, MIB_ARCS_MAX);
+  if (n < 0 || (size_t)n >= MIB_ARCS_MAX) return -1;
+  if (findExact(arcs, (size_t)n) != NULL) return -1;   // duplicate
+  int r = mibRegisterCtx(arcs, (size_t)n, type, get, set, c);
+  if (r < 0) return -1;
+  g_nAppctx++;
+  return r;
+}
+
+// One getter closure type serves all unsigned application types; only the
+// encoded tag differs (carried per-slot in the context, see MIB.h).
+static int mibRegisterUTyped(const char* dottedOid, uint32_t (*getter)(void),
+                             MibType type) {
+  if (dottedOid == NULL || getter == NULL) return -1;
+  if (g_nAppctx >= MIB_MAX_LEAVES) return -1;
+  AppCtx* c = &g_appctx[g_nAppctx];
+  c->fn.u32.getter = getter;
+  c->fn.u32.type = type;
+  return appRegister(dottedOid, type, u32GetWrap, NULL, c);
+}
+
+int mibRegisterUint32(const char* dottedOid, uint32_t (*getter)(void)) {
+  return mibRegisterUTyped(dottedOid, getter, MIB_T_UINT32);
+}
+
+int mibRegisterCounter32(const char* dottedOid, uint32_t (*getter)(void)) {
+  return mibRegisterUTyped(dottedOid, getter, MIB_T_COUNTER32);
+}
+
+int mibRegisterTimeTicks(const char* dottedOid, uint32_t (*getter)(void)) {
+  return mibRegisterUTyped(dottedOid, getter, MIB_T_TIMETICKS);
+}
+
+int mibRegisterOctets(const char* dottedOid,
+                      size_t (*getter)(char* out, size_t cap)) {
+  if (dottedOid == NULL || getter == NULL) return -1;
+  if (g_nAppctx >= MIB_MAX_LEAVES) return -1;
+  AppCtx* c = &g_appctx[g_nAppctx];
+  c->fn.str.getter = getter;
+  return appRegister(dottedOid, MIB_T_OCTETS, octetsGetWrap, NULL, c);
 }
 
 // --- Standard system leaves -------------------------------------------------

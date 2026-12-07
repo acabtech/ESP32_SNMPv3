@@ -70,6 +70,23 @@ class SnmpV3Agent {
                       int32_t (*getter)(void),
                       bool (*setter)(int32_t value));
 
+  // Read-only scalars of the SNMPv2-SMI application types (the library
+  // encodes the proper wire type per registration):
+  //   registerUintScalar  -> Unsigned32 / Gauge32 (BER 0x42)
+  //   registerCounter32   -> Counter32            (BER 0x41)
+  //   registerTimeTicks   -> TimeTicks            (BER 0x43)
+  //   registerStringScalar-> OCTET STRING         (BER 0x04)
+  // Getters follow the same contract as registerScalar(): invoked
+  // synchronously when the varbind is built; keep them fast / non-blocking.
+  // The String getter copies its payload into out (cap given) and returns
+  // the octet count; if the value does not fit, return a length > cap and
+  // the GET fails with genErr.
+  bool registerUintScalar(const char* oid, uint32_t (*getter)(void));
+  bool registerCounter32(const char* oid, uint32_t (*getter)(void));
+  bool registerTimeTicks(const char* oid, uint32_t (*getter)(void));
+  bool registerStringScalar(const char* oid,
+                            size_t (*getter)(char* out, size_t cap));
+
   // EXPERIMENTAL (v0.1 stretch): columnar table at baseOid. Cell(row, col)
   // returns column col (0-based) of table row `row`; rows() returns current
   // row count. Instance = row + 1.

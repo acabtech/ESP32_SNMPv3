@@ -224,6 +224,30 @@ bool SnmpV3Agent::registerScalar(const char* oid,
   return mibRegisterInt32(oid, getter, setter) >= 0;
 }
 
+bool SnmpV3Agent::registerUintScalar(const char* oid,
+                                     uint32_t (*getter)(void)) {
+  if (oid == NULL || getter == NULL) return false;
+  return mibRegisterUint32(oid, getter) >= 0;
+}
+
+bool SnmpV3Agent::registerCounter32(const char* oid,
+                                    uint32_t (*getter)(void)) {
+  if (oid == NULL || getter == NULL) return false;
+  return mibRegisterCounter32(oid, getter) >= 0;
+}
+
+bool SnmpV3Agent::registerTimeTicks(const char* oid,
+                                    uint32_t (*getter)(void)) {
+  if (oid == NULL || getter == NULL) return false;
+  return mibRegisterTimeTicks(oid, getter) >= 0;
+}
+
+bool SnmpV3Agent::registerStringScalar(const char* oid,
+                                       size_t (*getter)(char* out, size_t cap)) {
+  if (oid == NULL || getter == NULL) return false;
+  return mibRegisterOctets(oid, getter) >= 0;
+}
+
 bool SnmpV3Agent::registerTable(const char* baseOid,
                                 size_t (*rows)(void),
                                 int32_t (*cell)(size_t row, size_t col)) {
