@@ -324,6 +324,43 @@ static void test_trap_value(void) {
   ok_(nvbs == 2, "trap-value: NULL value -> 2 varbinds (no payload)");
 }
 
+// Generic (standard) traps: snmpTrapOID.0 carries the well-known
+// SNMPv2-MIB notification OID and no payload varbind is present.
+static void test_trap_generic(void) {
+  printf("== notifications: generic traps ==\n");
+  static const struct { const char* name; uint32_t arcs[10]; } generic[] = {
+    { "coldStart",             {1,3,6,1,6,3,1,1,5,1} },
+    { "warmStart",             {1,3,6,1,6,3,1,1,5,2} },
+    { "authenticationFailure", {1,3,6,1,6,3,1,1,5,5} },
+  };
+  for (size_t i = 0; i < sizeof generic / sizeof generic[0]; i++) {
+    uint8_t msg[AGENT_MAX_MSG + 64];
+    size_t msgLen = 0;
+    int r = agentBuildNotification(&s_agent, &s_agent.users[0],
+                                   BER_TAG_TRAP_V2, (uint32_t)(0x500 + i),
+                                   (uint32_t)(0x500 + i),
+                                   generic[i].arcs, 10, 123456, V_M2_PROC_MS,
+                                   NULL, msg, sizeof msg, &msgLen);
+    ok_(r == 0 && msgLen > 0, "generic: built");
+
+    uint8_t pduTag, flags; uint32_t reqId;
+    BerVarbind vbs[4]; size_t nvbs = 0;
+    uint8_t plain[600]; size_t plainLen = 0;
+    ok_(inspectNotification(msg, msgLen, &pduTag, &reqId, &flags,
+                            vbs, 4, &nvbs, plain, &plainLen) == 0,
+        "generic: parses + MAC verifies");
+    ok_(nvbs == 2, "generic: 2 varbinds, no payload");
+    // snmpTrapOID.0 value decodes to exactly the generic OID.
+    uint32_t arcs[BER_OID_MAX_ARCS]; size_t n = BER_OID_MAX_ARCS; size_t p = 0;
+    uint8_t oidTlv[64];
+    int ot = berEncodeTlv(oidTlv, sizeof oidTlv, vbs[1].decValueTag,
+                          plain + vbs[1].decValueOff, vbs[1].decValueLen);
+    ok_(ot > 0 && berDecodeOid(oidTlv, (size_t)ot, &p, arcs, &n) >= 0 &&
+        n == 10 && memcmp(arcs, generic[i].arcs, 10 * sizeof(uint32_t)) == 0,
+        "generic: snmpTrapOID value");
+  }
+}
+
 static void test_inform(void) {
   printf("== notifications: inform (M3) ==\n");
   uint8_t msg[AGENT_MAX_MSG + 64];
@@ -429,6 +466,7 @@ int test_notify(void) {
   agent_setup();
   test_trap();
   test_trap_value();
+  test_trap_generic();
   test_inform();
   test_inform_state_machine();
   test_inform_ack();

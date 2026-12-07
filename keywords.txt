@@ -9,6 +9,9 @@ registerCounter32	KEYWORD2
 registerTimeTicks	KEYWORD2
 registerStringScalar	KEYWORD2
 setSystemInfo	KEYWORD2
+sendColdStart	KEYWORD2
+sendWarmStart	KEYWORD2
+sendAuthenticationFailure	KEYWORD2
 registerTable	KEYWORD2
 setTrapManager	KEYWORD2
 sendTrap	KEYWORD2

@@ -312,6 +312,19 @@ bool SnmpV3Agent::sendTrap(const char* oid, uint32_t instance) {
   return sendTrap(oid, instance, (const MibValue*)NULL);
 }
 
+// Generic traps (SNMPv2-MIB, 1.3.6.1.6.3.1.1.5.x): no payload varbinds.
+bool SnmpV3Agent::sendColdStart() {
+  return sendTrap("1.3.6.1.6.3.1.1.5.1");
+}
+
+bool SnmpV3Agent::sendWarmStart() {
+  return sendTrap("1.3.6.1.6.3.1.1.5.2");
+}
+
+bool SnmpV3Agent::sendAuthenticationFailure() {
+  return sendTrap("1.3.6.1.6.3.1.1.5.5");
+}
+
 bool SnmpV3Agent::sendTrap(const char* oid, uint32_t instance, int32_t value) {
   MibValue v;
   v.type = MIB_T_INT32;

@@ -124,6 +124,13 @@ class SnmpV3Agent {
   bool sendInform(const char* oid, uint32_t instance, int32_t value);
   bool sendInform(const char* oid, uint32_t instance, const char* value);
 
+  // --- standard (generic) traps ---------------------------------------------
+  // Zero-payload generic traps from SNMPv2-MIB (1.3.6.1.6.3.1.1.5.x).
+  // Every manager recognises these out of the box.
+  bool sendColdStart();             // .1 — RFC 3418 coldStart
+  bool sendWarmStart();             // .2 — RFC 3418 warmStart
+  bool sendAuthenticationFailure(); // .5 — RFC 3418 authenticationFailure
+
   // --- introspection --------------------------------------------------------
   uint32_t engineBoots();  // current value of snmpEngineBoots
   uint8_t  engineIdLen();
