@@ -75,7 +75,7 @@ for the no-jargon primer.
 
    Or copy this repository into `~/Arduino/libraries/ESP32-SNMPv3-Agent`.
 
-2. The whole API is three calls. Both the public header and the
+2. The core API is a handful of calls. Both the public header and the
    library-name header resolve to the same declarations:
 
    ```cpp
@@ -85,6 +85,14 @@ for the no-jargon primer.
    SNMPv3.addUser("telemetry", "auth-passphrase", "priv-passphrase");
    SNMPv3.registerScalar("1.3.6.1.4.1.67018.1.1.0", getTemperature);
    ```
+
+   Beyond signed int32 scalars: `registerUintScalar` / `registerCounter32` /
+   `registerTimeTicks` / `registerStringScalar` expose the SNMPv2-SMI
+   application types (Gauge32, Counter32, TimeTicks, OCTET STRING),
+   `registerScalar(oid, get, set)` makes a value writable via SNMP Set
+   (atomic, validated setters — see `examples/remote_config`), and
+   `setSystemInfo()` fills in the SNMPv2-MIB system group (sysDescr, sysName,
+   sysContact, sysLocation).
 
 3. Flash the flagship example and poll it:
 
