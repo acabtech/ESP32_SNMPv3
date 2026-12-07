@@ -2,6 +2,41 @@
 
 All notable changes to ESP32-SNMPv3-Agent. Format: Keep a Changelog 1.1.
 
+## [0.1.5] — 2026-12-07
+
+Feature release on top of 0.1.4: the public API now exposes MIB value
+types, system-group text and payload-bearing / standard traps. No breaking
+API changes; all additions are new methods or overloads.
+
+### Added
+- **Typed scalar registration.** `registerUintScalar` (Unsigned32/Gauge32),
+  `registerCounter32`, `registerTimeTicks`, `registerStringScalar`
+  (OCTET STRING) — the C core already typed leaves as SNMPv2-SMI
+  application types, but the public API only exposed signed int32. The
+  Octets getter copies into the leaf buffer and signals non-fit with a
+  length > cap (GET fails with genErr). One shared closure pool serves all
+  scalar types (same 8 B/slot footprint — no dram0 growth on ESP32-S2).
+- **`setSystemInfo()`.** Fill in the SNMPv2-MIB system group (sysDescr,
+  sysName, sysContact, sysLocation) from the sketch; NULL keeps the current
+  value. Default sysDescr now carries the library version
+  (`ESP32-SNMPv3-Agent 0.1.5`, from the new `src/snmpv3_version.h` single
+  version source).
+- **Trap/inform value overloads.** `sendTrap(oid, instance, value)` and
+  `sendInform(oid, instance, value)` append one value varbind named `oid`
+  (int32 or OCTET STRING), overriding the automatic registered-value
+  lookup; `agentBuildNotification()` gained the corresponding optional
+  `explicitValue` parameter.
+- **Generic trap helpers.** `sendColdStart()`, `sendWarmStart()`,
+  `sendAuthenticationFailure()` — the zero-payload standard notifications
+  (SNMPv2-MIB 1.3.6.1.6.3.1.1.5.{1,2,5}).
+
+### Changed
+- `examples/remote_config` demonstrates the remote-configuration pattern:
+  writable int32 scalar with a validating setter (atomic SET + rollback),
+  typed read-only scalars, and `setSystemInfo()`.
+- Host suite grew from 2,959 to 2,985 checks (typed registrations, system
+  text selectivity, trap value overloads, generic traps).
+
 ## [0.1.4] — 2026-12-06
 
 Patch release: correctness and hardening fixes on top of 0.1.3; no API
