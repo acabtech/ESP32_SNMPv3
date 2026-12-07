@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "mib/MIB.h"
+#include "snmpv3_version.h"
 
 static int fails = 0;
 static int checks = 0;
@@ -86,8 +87,10 @@ int test_mib(void) {
 
   MibValue v;
   ok_(mibGet((uint32_t[]){1,3,6,1,2,1,1,1,0}, 9, &v) == 1 &&
-      v.type == MIB_T_OCTETS && v.octetsLen == 18 &&
-      memcmp(v.octets, "ESP32-SNMPv3-Agent", 18) == 0, "sys: sysDescr default");
+      v.type == MIB_T_OCTETS &&
+      v.octetsLen == strlen(SNMPV3_AGENT_NAME_VERSION) &&
+      memcmp(v.octets, SNMPV3_AGENT_NAME_VERSION,
+             strlen(SNMPV3_AGENT_NAME_VERSION)) == 0, "sys: sysDescr default");
   ok_(mibGet((uint32_t[]){1,3,6,1,2,1,1,2,0}, 9, &v) == 1 &&
       v.type == MIB_T_OID && v.arcsLen == 8 &&
       v.arcs[6] == 67018 && v.arcs[7] == 1, "sys: sysObjectID PEN 67018");
@@ -301,7 +304,21 @@ int test_mib(void) {
     mibSetSystemText(maxDescr, NULL, NULL, NULL);
     ok_(mibGet(sysDescrOid, 9, &dv) == 1 && dv.octetsLen == MIB_OCTETS_MAX - 1,
         "sysDescr: max-length value stored (#24)");
-    mibSetSystemText("ESP32-SNMPv3-Agent", "esp32-snmp", "", "");
+    mibSetSystemText(SNMPV3_AGENT_NAME, "esp32-snmp", "", "");
+
+    // Selective update: NULL keeps the current value of a string.
+    mibSetSystemText(NULL, "new-name", NULL, "rack-4");
+    uint32_t sysNameOid[] = {1,3,6,1,2,1,1,5,0};
+    uint32_t sysLocOid[]  = {1,3,6,1,2,1,1,6,0};
+    ok_(mibGet(sysNameOid, 9, &dv) == 1 && dv.octetsLen == 8 &&
+        memcmp(dv.octets, "new-name", 8) == 0, "sys: sysName updated");
+    ok_(mibGet(sysLocOid, 9, &dv) == 1 && dv.octetsLen == 6 &&
+        memcmp(dv.octets, "rack-4", 6) == 0, "sys: sysLocation updated");
+    ok_(mibGet(sysDescrOid, 9, &dv) == 1 &&
+        dv.octetsLen == strlen(SNMPV3_AGENT_NAME) &&
+        memcmp(dv.octets, SNMPV3_AGENT_NAME,
+               strlen(SNMPV3_AGENT_NAME)) == 0,
+        "sys: NULL keeps sysDescr");
   }
 
   // #17: registration must return post-sort leaf index.

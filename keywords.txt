@@ -8,6 +8,7 @@ registerUintScalar	KEYWORD2
 registerCounter32	KEYWORD2
 registerTimeTicks	KEYWORD2
 registerStringScalar	KEYWORD2
+setSystemInfo	KEYWORD2
 registerTable	KEYWORD2
 setTrapManager	KEYWORD2
 sendTrap	KEYWORD2

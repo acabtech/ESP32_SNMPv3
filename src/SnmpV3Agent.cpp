@@ -212,6 +212,12 @@ bool SnmpV3Agent::setEngineId(const char* engineIdHex) {
   return true;
 }
 
+void SnmpV3Agent::setSystemInfo(const char* sysDescr, const char* sysName,
+                                const char* sysContact,
+                                const char* sysLocation) {
+  mibSetSystemText(sysDescr, sysName, sysContact, sysLocation);
+}
+
 bool SnmpV3Agent::registerScalar(const char* oid, int32_t (*getter)(void)) {
   if (oid == NULL || getter == NULL) return false;
   return mibRegisterInt32(oid, getter, NULL) >= 0;

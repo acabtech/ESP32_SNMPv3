@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: GPL-3.0
 #include "MIB.h"
+#include "snmpv3_version.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -50,7 +51,7 @@ static size_t   g_nAppctx;
 static MibTable g_tables[MIB_MAX_TABLES];
 static size_t   g_nTables;
 
-static char g_sysDescr[MIB_OCTETS_MAX]    = "ESP32-SNMPv3-Agent";
+static char g_sysDescr[MIB_OCTETS_MAX]    = SNMPV3_AGENT_NAME_VERSION;
 static char g_sysName[MIB_OCTETS_MAX]     = "esp32-snmp";
 static char g_sysContact[MIB_OCTETS_MAX]  = "";
 static char g_sysLocation[MIB_OCTETS_MAX] = "";

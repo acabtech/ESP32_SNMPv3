@@ -59,6 +59,15 @@ class SnmpV3Agent {
   // begin() — changing the engine ID invalidates all localized keys.
   bool setEngineId(const char* engineIdHex);
 
+  // Set the SNMPv2-MIB system group strings (sysDescr, sysName, sysContact,
+  // sysLocation; the leaf OIDs are 1.3.6.1.2.1.1.{1,5,4,6}.0). Pass NULL to
+  // keep the current value of a string. May be called before or after
+  // begin(); values are served and (sysContact/sysName/sysLocation) also
+  // writable via SNMP Set. sysDescr defaults to
+  // "ESP32-SNMPv3-Agent " SNMPV3_AGENT_VERSION.
+  void setSystemInfo(const char* sysDescr, const char* sysName,
+                     const char* sysContact, const char* sysLocation);
+
   // --- MIB registration ----------------------------------------------------
   // Register a scalar (signed 32-bit). Getter is invoked synchronously the
   // moment the varbind is built; keep it fast / non-blocking (return a
