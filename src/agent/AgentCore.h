@@ -25,6 +25,7 @@
 #include <stdbool.h>
 
 #include "../usm/USM.h"
+#include "../mib/MIB.h"
 #include "../usm/store.h"
 
 #ifdef __cplusplus
@@ -114,11 +115,15 @@ AgentUser* agentFindUser(AgentState* s, const char* name);
 // as `user`. `pduTag` = BER_TAG_TRAP_V2 (fire-and-forget) or
 // BER_TAG_INFORM_REQ (acknowledged). The engine clock is refreshed from
 // `nowMs`; `uptimeTicks` is the agent's sysUpTime in hundredths of seconds.
+// `explicitValue` (may be NULL) appends a value varbind named `trapOid`
+// (built from the given MibValue) and suppresses the automatic "current
+// registered value" varbind for trapOid.
 // Returns 0 and sets *outLen, or negative on error.
 int agentBuildNotification(AgentState* s, const AgentUser* user,
                            uint8_t pduTag, uint32_t msgId, uint32_t reqId,
                            const uint32_t* trapOid, size_t trapOidLen,
                            uint32_t uptimeTicks, uint32_t nowMs,
+                           const MibValue* explicitValue,
                            uint8_t* out, size_t cap, size_t* outLen);
 
 // --- inform retry state machine (non-blocking, tick-driven) ----------------

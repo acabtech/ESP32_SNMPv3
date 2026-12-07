@@ -842,6 +842,7 @@ int agentBuildNotification(AgentState* s, const AgentUser* user,
                            uint8_t pduTag, uint32_t msgId, uint32_t reqId,
                            const uint32_t* trapOid, size_t trapOidLen,
                            uint32_t uptimeTicks, uint32_t nowMs,
+                           const MibValue* explicitValue,
                            uint8_t* out, size_t cap, size_t* outLen) {
   if (s == NULL || user == NULL || trapOid == NULL || out == NULL ||
       outLen == NULL)
@@ -875,10 +876,15 @@ int agentBuildNotification(AgentState* s, const AgentUser* user,
   vbs[nvbs].valueLen = (size_t)n;
   nvbs++;
 
-  // 2) trapOid = current value (only when the object is registered)
+  // 2) trapOid = value varbind: an explicit value wins; otherwise the
+  // object's current value is included when it is registered in the MIB.
   MibValue val;
-  if (mibGet(trapOid, trapOidLen, &val) == 1) {
-    n = encodeMibValue(vb2, sizeof vb2, &val);
+  const MibValue* value = explicitValue;
+  if (value == NULL && mibGet(trapOid, trapOidLen, &val) == 1) {
+    value = &val;
+  }
+  if (value != NULL) {
+    n = encodeMibValue(vb2, sizeof vb2, value);
     if (n < 0) return n;
     memset(&vbs[nvbs], 0, sizeof vbs[nvbs]);
     memcpy(vbs[nvbs].name, trapOid, trapOidLen * sizeof vbs[nvbs].name[0]);

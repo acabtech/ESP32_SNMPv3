@@ -284,8 +284,11 @@ static bool ensureTrapSocket() {
 }
 
 // Parse "oid" (+ optional instance), pick the first registered user, and build
-// a v3 notification datagram. Returns the message length, or 0 on failure.
+// a v3 notification datagram. `value` (may be NULL) is appended as an extra
+// value varbind named `oid`, overriding any registered current value.
+// Returns the message length, or 0 on failure.
 static size_t buildNotification(const char* oid, uint32_t instance,
+                                const MibValue* value,
                                 uint8_t pduTag, uint32_t msgId, uint32_t reqId,
                                 uint8_t* out, size_t cap) {
   if (oid == NULL || s_state.nUsers == 0) return 0;
@@ -299,36 +302,85 @@ static size_t buildNotification(const char* oid, uint32_t instance,
   size_t outLen = 0;
   if (agentBuildNotification(&s_state, &s_state.users[0], pduTag, msgId, reqId,
                              arcs, (size_t)n, hook_sysUpTime(), millis(),
-                             out, cap, &outLen) < 0)
+                             value, out, cap, &outLen) < 0)
     return 0;
   return outLen;
 }
 #endif
 
 bool SnmpV3Agent::sendTrap(const char* oid, uint32_t instance) {
+  return sendTrap(oid, instance, (const MibValue*)NULL);
+}
+
+bool SnmpV3Agent::sendTrap(const char* oid, uint32_t instance, int32_t value) {
+  MibValue v;
+  v.type = MIB_T_INT32;
+  v.u32 = (uint32_t)value;
+  return sendTrap(oid, instance, &v);
+}
+
+bool SnmpV3Agent::sendTrap(const char* oid, uint32_t instance,
+                           const char* value) {
+  MibValue v;
+  if (value == NULL) return sendTrap(oid, instance, (const MibValue*)NULL);
+  size_t n = strlen(value);
+  if (n > MIB_OCTETS_MAX) return false;
+  v.type = MIB_T_OCTETS;
+  memcpy(v.octets, value, n);
+  v.octetsLen = n;
+  return sendTrap(oid, instance, &v);
+}
+
+bool SnmpV3Agent::sendTrap(const char* oid, uint32_t instance,
+                           const MibValue* value) {
 #if defined(ARDUINO_ARCH_ESP32)
   if (!s_begun || !ensureTrapSocket()) return false;
   uint8_t msg[AGENT_MAX_MSG + 64];
   uint32_t msgId = ++s_msgIdCounter;
-  size_t msgLen = buildNotification(oid, instance, BER_TAG_TRAP_V2,
+  size_t msgLen = buildNotification(oid, instance, value, BER_TAG_TRAP_V2,
                                     msgId, msgId, msg, sizeof msg);
   if (msgLen == 0) return false;
   s_trapUdp.beginPacket(s_trapIp, s_trapPort);
   s_trapUdp.write(msg, msgLen);
   return s_trapUdp.endPacket() == 1;   // fire-and-forget
 #else
-  (void)oid; (void)instance;
+  (void)oid; (void)instance; (void)value;
   return false;
 #endif
 }
 
 bool SnmpV3Agent::sendInform(const char* oid, uint32_t instance) {
+  return sendInform(oid, instance, (const MibValue*)NULL);
+}
+
+bool SnmpV3Agent::sendInform(const char* oid, uint32_t instance,
+                             int32_t value) {
+  MibValue v;
+  v.type = MIB_T_INT32;
+  v.u32 = (uint32_t)value;
+  return sendInform(oid, instance, &v);
+}
+
+bool SnmpV3Agent::sendInform(const char* oid, uint32_t instance,
+                             const char* value) {
+  MibValue v;
+  if (value == NULL) return sendInform(oid, instance, (const MibValue*)NULL);
+  size_t n = strlen(value);
+  if (n > MIB_OCTETS_MAX) return false;
+  v.type = MIB_T_OCTETS;
+  memcpy(v.octets, value, n);
+  v.octetsLen = n;
+  return sendInform(oid, instance, &v);
+}
+
+bool SnmpV3Agent::sendInform(const char* oid, uint32_t instance,
+                             const MibValue* value) {
 #if defined(ARDUINO_ARCH_ESP32)
   if (!s_begun || !ensureTrapSocket()) return false;
   uint8_t msg[AGENT_MAX_MSG + 64];
   uint32_t msgId = ++s_msgIdCounter;
   uint32_t reqId = msgId;
-  size_t msgLen = buildNotification(oid, instance, BER_TAG_INFORM_REQ,
+  size_t msgLen = buildNotification(oid, instance, value, BER_TAG_INFORM_REQ,
                                     msgId, reqId, msg, sizeof msg);
   if (msgLen == 0) return false;
 

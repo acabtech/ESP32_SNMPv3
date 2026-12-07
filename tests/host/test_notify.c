@@ -193,7 +193,7 @@ static void test_trap(void) {
   int r = agentBuildNotification(&s_agent, &s_agent.users[0], BER_TAG_TRAP_V2,
                                  0x11223344u, 0x11223344u,
                                  kSysNameOid, 9, 123456, V_M2_PROC_MS,
-                                 msg, sizeof msg, &msgLen);
+                                 NULL, msg, sizeof msg, &msgLen);
   ok_(r == 0 && msgLen > 0, "trap: built");
 
   uint8_t pduTag, flags; uint32_t reqId;
@@ -248,6 +248,82 @@ static void test_trap(void) {
       "trap: varbind2 OCTET STRING value");
 }
 
+// Explicit value varbind: agentBuildNotification with a non-NULL MibValue
+// appends a value varbind named trapOid (int32 or OCTET STRING) and
+// suppresses the automatic "current registered value" varbind.
+static void test_trap_value(void) {
+  printf("== notifications: explicit trap value ==\n");
+  uint8_t msg[AGENT_MAX_MSG + 64];
+  size_t msgLen = 0;
+
+  // int32 value on a registered OID (sysName.0 is OCTET STRING in the MIB —
+  // the explicit value must win, no type clash, no duplicate name).
+  MibValue iv;
+  memset(&iv, 0, sizeof iv);
+  iv.type = MIB_T_INT32;
+  iv.u32 = (uint32_t)(-42);
+  int r = agentBuildNotification(&s_agent, &s_agent.users[0], BER_TAG_TRAP_V2,
+                                 0x22334455u, 0x22334455u,
+                                 kSysNameOid, 9, 123456, V_M2_PROC_MS,
+                                 &iv, msg, sizeof msg, &msgLen);
+  ok_(r == 0 && msgLen > 0, "trap-value: built (int32)");
+
+  uint8_t pduTag, flags; uint32_t reqId;
+  BerVarbind vbs[4]; size_t nvbs = 0;
+  uint8_t plain[600]; size_t plainLen = 0;
+  ok_(inspectNotification(msg, msgLen, &pduTag, &reqId, &flags,
+                          vbs, 4, &nvbs, plain, &plainLen) == 0,
+      "trap-value: parses + MAC verifies");
+  ok_(nvbs == 3, "trap-value: 3 varbinds (no duplicate payload)");
+  ok_(vbs[2].nameLen == 9 &&
+      memcmp(vbs[2].name, kSysNameOid, 9 * sizeof(uint32_t)) == 0,
+      "trap-value: varbind2 named trapOid");
+  ok_(vbs[2].decValueTag == BER_TAG_INTEGER, "trap-value: varbind2 INTEGER");
+  {
+    // INTEGER is BER base-256 signed two's complement; -42 -> 0xD6.
+    ok_(vbs[2].decValueLen >= 1 &&
+        plain[vbs[2].decValueOff + vbs[2].decValueLen - 1] == 0xD6u,
+        "trap-value: varbind2 value == -42");
+  }
+
+  // OCTET STRING value on an unregistered OID: varbind still present.
+  static const uint32_t kFreeOid[] = {1,3,6,1,4,1,67018,77,1,0};
+  MibValue sv;
+  memset(&sv, 0, sizeof sv);
+  sv.type = MIB_T_OCTETS;
+  memcpy(sv.octets, "door open", 9);
+  sv.octetsLen = 9;
+  r = agentBuildNotification(&s_agent, &s_agent.users[0], BER_TAG_TRAP_V2,
+                             0x33445566u, 0x33445566u,
+                             kFreeOid, 10, 123456, V_M2_PROC_MS,
+                             &sv, msg, sizeof msg, &msgLen);
+  ok_(r == 0 && msgLen > 0, "trap-value: built (octets, unregistered oid)");
+  nvbs = 0;
+  ok_(inspectNotification(msg, msgLen, &pduTag, &reqId, &flags,
+                          vbs, 4, &nvbs, plain, &plainLen) == 0,
+      "trap-value: octets parses + MAC verifies");
+  ok_(nvbs == 3, "trap-value: octets 3 varbinds");
+  ok_(vbs[2].nameLen == 10 &&
+      memcmp(vbs[2].name, kFreeOid, 10 * sizeof(uint32_t)) == 0,
+      "trap-value: octets varbind2 named trapOid");
+  ok_(vbs[2].decValueTag == BER_TAG_OCTET_STRING &&
+      vbs[2].decValueLen == 9 &&
+      memcmp(plain + vbs[2].decValueOff, "door open", 9) == 0,
+      "trap-value: octets varbind2 value");
+
+  // NULL value on an unregistered OID: no payload varbind (back-compat).
+  r = agentBuildNotification(&s_agent, &s_agent.users[0], BER_TAG_TRAP_V2,
+                             0x44556677u, 0x44556677u,
+                             kFreeOid, 10, 123456, V_M2_PROC_MS,
+                             NULL, msg, sizeof msg, &msgLen);
+  ok_(r == 0 && msgLen > 0, "trap-value: NULL value built");
+  nvbs = 0;
+  ok_(inspectNotification(msg, msgLen, &pduTag, &reqId, &flags,
+                          vbs, 4, &nvbs, plain, &plainLen) == 0,
+      "trap-value: NULL value parses");
+  ok_(nvbs == 2, "trap-value: NULL value -> 2 varbinds (no payload)");
+}
+
 static void test_inform(void) {
   printf("== notifications: inform (M3) ==\n");
   uint8_t msg[AGENT_MAX_MSG + 64];
@@ -255,7 +331,7 @@ static void test_inform(void) {
   int r = agentBuildNotification(&s_agent, &s_agent.users[0],
                                  BER_TAG_INFORM_REQ, 0x55667788u, 0x55667788u,
                                  kSysNameOid, 9, 123456, V_M2_PROC_MS,
-                                 msg, sizeof msg, &msgLen);
+                                 NULL, msg, sizeof msg, &msgLen);
   ok_(r == 0 && msgLen > 0, "inform: built");
 
   uint8_t pduTag, flags; uint32_t reqId;
@@ -297,7 +373,7 @@ static void test_inform_ack(void) {
   int r = agentBuildNotification(&s_agent, &s_agent.users[0],
                                  BER_TAG_INFORM_REQ, 0x0BADF00Du, reqId,
                                  kSysNameOid, 9, 123456, V_M2_PROC_MS,
-                                 msg, sizeof msg, &msgLen);
+                                 NULL, msg, sizeof msg, &msgLen);
   ok_(r == 0 && msgLen > 0, "inform-ack: built");
 
   // The manager's Response echoes the Inform's variable-bindings (RFC 3416
@@ -352,6 +428,7 @@ static void test_inform_ack(void) {
 int test_notify(void) {
   agent_setup();
   test_trap();
+  test_trap_value();
   test_inform();
   test_inform_state_machine();
   test_inform_ack();

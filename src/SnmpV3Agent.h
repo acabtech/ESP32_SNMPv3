@@ -29,6 +29,8 @@
 #include <IPAddress.h>
 #endif
 
+#include "mib/MIB.h"
+
 // --- OID helpers -----------------------------------------------------------
 // OIDs are registered as dotted strings, e.g. "1.3.6.1.4.1.67018.1.1.0".
 // The library parses them once at registration into 32-bit arc vectors.
@@ -108,12 +110,19 @@ class SnmpV3Agent {
   void setTrapManager(IPAddress ip, uint16_t port = 162);
   // Send a v3 trap for the given OID (instance optional). Fire-and-forget;
   // sent authPriv as the first registered user. Returns true when the
-  // datagram was handed to the network stack.
+  // datagram was handed to the network stack. The value overloads append
+  // one value varbind named `oid` (int32 or OCTET STRING), overriding the
+  // automatic "current registered value" varbind for that OID.
   bool sendTrap(const char* oid, uint32_t instance = 0);
+  bool sendTrap(const char* oid, uint32_t instance, int32_t value);
+  bool sendTrap(const char* oid, uint32_t instance, const char* value);
   // Send a v3 inform: waits for the NMS Response PDU, retrying per RFC 3416
-  // (max 3 retries / 5 s total). Returns true when acknowledged.
+  // (max 3 retries / 5 s total). Returns true when acknowledged. The value
+  // overloads behave like sendTrap's.
   // NOTE: blocks loop() for up to 5 s while awaiting the acknowledgement.
   bool sendInform(const char* oid, uint32_t instance = 0);
+  bool sendInform(const char* oid, uint32_t instance, int32_t value);
+  bool sendInform(const char* oid, uint32_t instance, const char* value);
 
   // --- introspection --------------------------------------------------------
   uint32_t engineBoots();  // current value of snmpEngineBoots
@@ -123,7 +132,9 @@ class SnmpV3Agent {
   bool     connected();    // Wi-Fi + UDP socket healthy
 
  private:
-  // TODO(M1): agent state machine, UDP sockets, USM engine, MIB tree.
+  // Notification builders shared by the public overloads (value may be NULL).
+  bool sendTrap(const char* oid, uint32_t instance, const MibValue* value);
+  bool sendInform(const char* oid, uint32_t instance, const MibValue* value);
 };
 
 // Process-wide singleton, Arduino style (like `WiFi`, `Serial2`).
