@@ -62,6 +62,25 @@ typedef struct {
   // --- replay cache: (msgId, userIdx) seen recently ---
   struct { uint32_t msgId; size_t userIdx; bool used; } seen[AGENT_REPLAY_CACHE];
   size_t   seenCursor;
+
+  // --- debug/diagnostic counters (not served over SNMP; see counters) -------
+  // Tallies of agent activity for printDiagnostics()/troubleshooting.
+  // parseErrors/droppedPkts are independent views (a malformed datagram is
+  // both); usmStats-style events (auth failures, time windows) mirror the
+  // corresponding s->stats[] slot. Notification counters are bumped by
+  // agentBuildNotification(); ack/timeout by the inform state machine owner.
+  struct {
+    uint32_t inPkts;            // datagrams passed to agentProcess()
+    uint32_t outResponses;      // response datagrams built (AGENT_RESPONSE)
+    uint32_t droppedPkts;       // silently dropped (AGENT_ERR_DROP outcome)
+    uint32_t parseErrors;       // malformed envelope/params/PDU
+    uint32_t authFailures;      // wrongDigest events (mirrors stats[4])
+    uint32_t notInTimeWindows;  // stale engineBoots/time (mirrors stats[1])
+    uint32_t trapsSent;         // trap notifications built
+    uint32_t informsSent;       // inform notifications built
+    uint32_t informAcks;        // informs acknowledged by the manager
+    uint32_t informTimeouts;    // informs abandoned after the retry budget
+  } counters;
 } AgentState;
 
 // One-time init. `nowMs` seeds the engine-time anchor; boots must already be

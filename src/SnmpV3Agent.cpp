@@ -46,6 +46,21 @@ static uint16_t s_trapPort = 162;
 static bool     s_trapBound = false;   // s_trapUdp bound to an ephemeral port
 static uint32_t s_msgIdCounter = 0;    // outgoing notification msgID source
 static AgentInform s_inform;           // pending inform (retry state machine)
+static AgentUser* s_informUser = NULL; // user the pending inform is sent as
+static int  s_informLifecycle = 0;     // informState(): 0 idle/1 flight/2 ack/3 fail
+static void (*s_informCb)(bool acked) = NULL;  // onInformCompleted target
+// Shared receive scratch for the async pump and the blocking wait: the two
+// never run at the same time (blocking informs pump inline), so one buffer
+// serves both. Sized to AGENT_MAX_MSG exactly — agentInformAck rejects
+// Responses larger than that, so there is no reason to over-allocate.
+static uint8_t s_informRbuf[AGENT_MAX_MSG];
+// Armed (to pumpInform) by startInform(). Indirection is deliberate: with a
+// plain call from loop(), the whole inform machinery (retry state machine,
+// ack verifier, scratch buffer, ~3 KB) would be linked — and its statics
+// retained — in EVERY sketch, including trap-only ones where it is never
+// used. Sketches that never send informs keep all of it garbage-collected.
+static void (*s_informPump)(void) = NULL;
+static void pumpInform();              // defined with the notification code
 #endif
 
 // engine ID override (setEngineId before begin)
@@ -164,6 +179,10 @@ void SnmpV3Agent::loop() {
     }
     s_udp.clear();
   }
+
+  // Pending async inform: check for the manager's ack, apply the retry
+  // schedule, and deliver the completion callback when it finishes.
+  if (s_informPump) s_informPump();
 #endif
 }
 
@@ -283,15 +302,15 @@ static bool ensureTrapSocket() {
   return true;
 }
 
-// Parse "oid" (+ optional instance), pick the first registered user, and build
-// a v3 notification datagram. `value` (may be NULL) is appended as an extra
-// value varbind named `oid`, overriding any registered current value.
+// Parse "oid" (+ optional instance), and build a v3 notification datagram for
+// `user`. `value` (may be NULL) is appended as an extra value varbind named
+// `oid`, overriding any registered current value.
 // Returns the message length, or 0 on failure.
 static size_t buildNotification(const char* oid, uint32_t instance,
-                                const MibValue* value,
+                                const MibValue* value, const AgentUser* user,
                                 uint8_t pduTag, uint32_t msgId, uint32_t reqId,
                                 uint8_t* out, size_t cap) {
-  if (oid == NULL || s_state.nUsers == 0) return 0;
+  if (oid == NULL || user == NULL) return 0;
   uint32_t arcs[BER_OID_MAX_ARCS];
   int n = mibParseOid(oid, arcs, BER_OID_MAX_ARCS);
   if (n < 0) return 0;
@@ -300,16 +319,82 @@ static size_t buildNotification(const char* oid, uint32_t instance,
     arcs[n++] = instance;
   }
   size_t outLen = 0;
-  if (agentBuildNotification(&s_state, &s_state.users[0], pduTag, msgId, reqId,
+  if (agentBuildNotification(&s_state, user, pduTag, msgId, reqId,
                              arcs, (size_t)n, hook_sysUpTime(), millis(),
                              value, out, cap, &outLen) < 0)
     return 0;
   return outLen;
 }
+
+// Resolve the notification source user: NULL = first registered user,
+// otherwise look the name up in the agent's user table.
+static AgentUser* resolveUser(const char* username) {
+  if (username == NULL) return s_state.nUsers ? &s_state.users[0] : NULL;
+  return agentFindUser(&s_state, username);
+}
+
+// Arm the inform retry state machine and send the first attempt. Remembers
+// WHICH user it was sent as, so the ack can be MAC-verified with the right
+// key. Shared by the blocking sendInform() and sendInformAsync().
+static bool startInform(const char* username, const char* oid,
+                         uint32_t instance, const MibValue* value) {
+  if (!s_begun || !ensureTrapSocket()) return false;
+  if (s_inform.active) return false;      // one inform in flight at a time
+  AgentUser* user = resolveUser(username);
+  if (user == NULL) return false;
+  uint8_t msg[AGENT_MAX_MSG + 64];
+  uint32_t msgId = ++s_msgIdCounter;
+  size_t msgLen = buildNotification(oid, instance, value, user,
+                                    BER_TAG_INFORM_REQ, msgId, msgId,
+                                    msg, sizeof msg);
+  if (msgLen == 0) return false;
+  agentInformStart(&s_inform, msg, msgLen, msgId, msgId, millis());
+  s_informUser = user;
+  s_informLifecycle = 1;                  // in flight
+  s_informPump = pumpInform;              // arm the loop() pump
+  s_trapUdp.beginPacket(s_trapIp, s_trapPort);
+  s_trapUdp.write(msg, msgLen);
+  s_trapUdp.endPacket();
+  return true;
+}
+
+// Record how an inform ended: diagnostic counters, lifecycle, callback.
+static void informFinish(bool acked) {
+  s_informLifecycle = acked ? 2 : 3;
+  if (acked) s_state.counters.informAcks++;
+  else s_state.counters.informTimeouts++;
+  if (s_informCb) s_informCb(acked);
+}
+
+// Drive a pending async inform one step from loop(): check the notification
+// socket for the manager's Response, then apply the RFC 3416 retry schedule.
+static void pumpInform() {
+  if (!s_inform.active) return;
+  uint8_t* rbuf = s_informRbuf;
+  int rn = s_trapUdp.parsePacket();
+  if (rn > 0 && (size_t)rn <= sizeof rbuf) {
+    s_trapUdp.read(rbuf, rn);
+    if (agentInformAck(&s_inform, &s_state, s_informUser,
+                       rbuf, (size_t)rn)) {
+      s_trapUdp.clear();
+      informFinish(true);
+      return;
+    }
+    s_trapUdp.clear();
+  }
+  int t = agentInformTick(&s_inform, millis());
+  if (t == 1) {
+    s_trapUdp.beginPacket(s_trapIp, s_trapPort);
+    s_trapUdp.write(s_inform.msg, s_inform.msgLen);
+    s_trapUdp.endPacket();
+  } else if (t < 0) {
+    informFinish(false);
+  }
+}
 #endif
 
 bool SnmpV3Agent::sendTrap(const char* oid, uint32_t instance) {
-  return sendTrap(oid, instance, (const MibValue*)NULL);
+  return sendTrap((const char*)NULL, oid, instance, (const MibValue*)NULL);
 }
 
 // Generic traps (SNMPv2-MIB, 1.3.6.1.6.3.1.1.5.x): no payload varbinds.
@@ -329,41 +414,71 @@ bool SnmpV3Agent::sendTrap(const char* oid, uint32_t instance, int32_t value) {
   MibValue v;
   v.type = MIB_T_INT32;
   v.u32 = (uint32_t)value;
-  return sendTrap(oid, instance, &v);
+  return sendTrap((const char*)NULL, oid, instance, &v);
 }
 
 bool SnmpV3Agent::sendTrap(const char* oid, uint32_t instance,
                            const char* value) {
+  if (value == NULL)
+    return sendTrap((const char*)NULL, oid, instance, (const MibValue*)NULL);
   MibValue v;
-  if (value == NULL) return sendTrap(oid, instance, (const MibValue*)NULL);
   size_t n = strlen(value);
   if (n > MIB_OCTETS_MAX) return false;
   v.type = MIB_T_OCTETS;
   memcpy(v.octets, value, n);
   v.octetsLen = n;
-  return sendTrap(oid, instance, &v);
+  return sendTrap((const char*)NULL, oid, instance, &v);
 }
 
-bool SnmpV3Agent::sendTrap(const char* oid, uint32_t instance,
-                           const MibValue* value) {
+bool SnmpV3Agent::sendTrap(const char* username, const char* oid,
+                           uint32_t instance) {
+  return sendTrap(username, oid, instance, (const MibValue*)NULL);
+}
+
+bool SnmpV3Agent::sendTrap(const char* username, const char* oid,
+                           uint32_t instance, int32_t value) {
+  MibValue v;
+  v.type = MIB_T_INT32;
+  v.u32 = (uint32_t)value;
+  return sendTrap(username, oid, instance, &v);
+}
+
+bool SnmpV3Agent::sendTrap(const char* username, const char* oid,
+                           uint32_t instance, const char* value) {
+  if (value == NULL)
+    return sendTrap(username, oid, instance, (const MibValue*)NULL);
+  MibValue v;
+  size_t n = strlen(value);
+  if (n > MIB_OCTETS_MAX) return false;
+  v.type = MIB_T_OCTETS;
+  memcpy(v.octets, value, n);
+  v.octetsLen = n;
+  return sendTrap(username, oid, instance, &v);
+}
+
+bool SnmpV3Agent::sendTrap(const char* username, const char* oid,
+                           uint32_t instance, const MibValue* value) {
 #if defined(ARDUINO_ARCH_ESP32)
   if (!s_begun || !ensureTrapSocket()) return false;
+  AgentUser* user = resolveUser(username);
+  if (user == NULL) return false;
   uint8_t msg[AGENT_MAX_MSG + 64];
   uint32_t msgId = ++s_msgIdCounter;
-  size_t msgLen = buildNotification(oid, instance, value, BER_TAG_TRAP_V2,
-                                    msgId, msgId, msg, sizeof msg);
+  size_t msgLen = buildNotification(oid, instance, value, user,
+                                    BER_TAG_TRAP_V2, msgId, msgId,
+                                    msg, sizeof msg);
   if (msgLen == 0) return false;
   s_trapUdp.beginPacket(s_trapIp, s_trapPort);
   s_trapUdp.write(msg, msgLen);
   return s_trapUdp.endPacket() == 1;   // fire-and-forget
 #else
-  (void)oid; (void)instance; (void)value;
+  (void)username; (void)oid; (void)instance; (void)value;
   return false;
 #endif
 }
 
 bool SnmpV3Agent::sendInform(const char* oid, uint32_t instance) {
-  return sendInform(oid, instance, (const MibValue*)NULL);
+  return sendInform((const char*)NULL, oid, instance, (const MibValue*)NULL);
 }
 
 bool SnmpV3Agent::sendInform(const char* oid, uint32_t instance,
@@ -371,52 +486,67 @@ bool SnmpV3Agent::sendInform(const char* oid, uint32_t instance,
   MibValue v;
   v.type = MIB_T_INT32;
   v.u32 = (uint32_t)value;
-  return sendInform(oid, instance, &v);
+  return sendInform((const char*)NULL, oid, instance, &v);
 }
 
 bool SnmpV3Agent::sendInform(const char* oid, uint32_t instance,
                              const char* value) {
+  if (value == NULL)
+    return sendInform((const char*)NULL, oid, instance, (const MibValue*)NULL);
   MibValue v;
-  if (value == NULL) return sendInform(oid, instance, (const MibValue*)NULL);
   size_t n = strlen(value);
   if (n > MIB_OCTETS_MAX) return false;
   v.type = MIB_T_OCTETS;
   memcpy(v.octets, value, n);
   v.octetsLen = n;
-  return sendInform(oid, instance, &v);
+  return sendInform((const char*)NULL, oid, instance, &v);
 }
 
-bool SnmpV3Agent::sendInform(const char* oid, uint32_t instance,
-                             const MibValue* value) {
+bool SnmpV3Agent::sendInform(const char* username, const char* oid,
+                             uint32_t instance) {
+  return sendInform(username, oid, instance, (const MibValue*)NULL);
+}
+
+bool SnmpV3Agent::sendInform(const char* username, const char* oid,
+                             uint32_t instance, int32_t value) {
+  MibValue v;
+  v.type = MIB_T_INT32;
+  v.u32 = (uint32_t)value;
+  return sendInform(username, oid, instance, &v);
+}
+
+bool SnmpV3Agent::sendInform(const char* username, const char* oid,
+                             uint32_t instance, const char* value) {
+  if (value == NULL)
+    return sendInform(username, oid, instance, (const MibValue*)NULL);
+  MibValue v;
+  size_t n = strlen(value);
+  if (n > MIB_OCTETS_MAX) return false;
+  v.type = MIB_T_OCTETS;
+  memcpy(v.octets, value, n);
+  v.octetsLen = n;
+  return sendInform(username, oid, instance, &v);
+}
+
+bool SnmpV3Agent::sendInform(const char* username, const char* oid,
+                             uint32_t instance, const MibValue* value) {
 #if defined(ARDUINO_ARCH_ESP32)
-  if (!s_begun || !ensureTrapSocket()) return false;
-  uint8_t msg[AGENT_MAX_MSG + 64];
-  uint32_t msgId = ++s_msgIdCounter;
-  uint32_t reqId = msgId;
-  size_t msgLen = buildNotification(oid, instance, value, BER_TAG_INFORM_REQ,
-                                    msgId, reqId, msg, sizeof msg);
-  if (msgLen == 0) return false;
-
-  // Arm the retry state machine and send the first attempt.
-  agentInformStart(&s_inform, msg, msgLen, msgId, reqId, millis());
-  s_trapUdp.beginPacket(s_trapIp, s_trapPort);
-  s_trapUdp.write(msg, msgLen);
-  s_trapUdp.endPacket();
-
-  // Bounded wait for the manager's Response (RFC 3416 §3.2.5): pump the
-  // notification socket, resend on the retry schedule, give up at 5 s.
-  // NOTE: this blocks loop() for up to AGENT_INFORM_TOTAL_MS.
-  static uint8_t rbuf[AGENT_MAX_MSG + 64];
+  // Arm the retry state machine and send the first attempt; then wait for
+  // the manager's Response inline (RFC 3416 §3.2.5): pump the notification
+  // socket, resend on the retry schedule, give up at 5 s.
+  // NOTE: blocks loop() for up to AGENT_INFORM_TOTAL_MS — use
+  // sendInformAsync() when that is unacceptable.
+  if (!startInform(username, oid, instance, value)) return false;
+  uint8_t* rbuf = s_informRbuf;   // shared with pumpInform (never concurrent)
   for (;;) {
     int rn = s_trapUdp.parsePacket();
-    if (rn > 0) {
-      if ((size_t)rn <= sizeof rbuf) {
-        s_trapUdp.read(rbuf, rn);
-        if (agentInformAck(&s_inform, &s_state, &s_state.users[0],
-                           rbuf, (size_t)rn)) {
-          s_trapUdp.clear();
-          return true;
-        }
+    if (rn > 0 && (size_t)rn <= sizeof rbuf) {
+      s_trapUdp.read(rbuf, rn);
+      if (agentInformAck(&s_inform, &s_state, s_informUser,
+                         rbuf, (size_t)rn)) {
+        s_trapUdp.clear();
+        informFinish(true);
+        return true;
       }
       s_trapUdp.clear();
     }
@@ -426,14 +556,89 @@ bool SnmpV3Agent::sendInform(const char* oid, uint32_t instance,
       s_trapUdp.write(s_inform.msg, s_inform.msgLen);
       s_trapUdp.endPacket();
     } else if (t < 0) {
+      informFinish(false);
       return false;
     }
     delay(1);
   }
 #else
-  (void)oid; (void)instance;
+  (void)username; (void)oid; (void)instance; (void)value;
   return false;
 #endif
+}
+
+bool SnmpV3Agent::sendInformAsync(const char* oid, uint32_t instance) {
+  return sendInformAsync((const char*)NULL, oid, instance,
+                         (const MibValue*)NULL);
+}
+
+bool SnmpV3Agent::sendInformAsync(const char* oid, uint32_t instance,
+                                  int32_t value) {
+  MibValue v;
+  v.type = MIB_T_INT32;
+  v.u32 = (uint32_t)value;
+  return sendInformAsync((const char*)NULL, oid, instance, &v);
+}
+
+bool SnmpV3Agent::sendInformAsync(const char* oid, uint32_t instance,
+                                  const char* value) {
+  if (value == NULL)
+    return sendInformAsync((const char*)NULL, oid, instance,
+                           (const MibValue*)NULL);
+  MibValue v;
+  size_t n = strlen(value);
+  if (n > MIB_OCTETS_MAX) return false;
+  v.type = MIB_T_OCTETS;
+  memcpy(v.octets, value, n);
+  v.octetsLen = n;
+  return sendInformAsync((const char*)NULL, oid, instance, &v);
+}
+
+bool SnmpV3Agent::sendInformAsync(const char* username, const char* oid,
+                                  uint32_t instance) {
+  return sendInformAsync(username, oid, instance, (const MibValue*)NULL);
+}
+
+bool SnmpV3Agent::sendInformAsync(const char* username, const char* oid,
+                                  uint32_t instance, int32_t value) {
+  MibValue v;
+  v.type = MIB_T_INT32;
+  v.u32 = (uint32_t)value;
+  return sendInformAsync(username, oid, instance, &v);
+}
+
+bool SnmpV3Agent::sendInformAsync(const char* username, const char* oid,
+                                  uint32_t instance, const char* value) {
+  if (value == NULL)
+    return sendInformAsync(username, oid, instance, (const MibValue*)NULL);
+  MibValue v;
+  size_t n = strlen(value);
+  if (n > MIB_OCTETS_MAX) return false;
+  v.type = MIB_T_OCTETS;
+  memcpy(v.octets, value, n);
+  v.octetsLen = n;
+  return sendInformAsync(username, oid, instance, &v);
+}
+
+bool SnmpV3Agent::sendInformAsync(const char* username, const char* oid,
+                                  uint32_t instance, const MibValue* value) {
+#if defined(ARDUINO_ARCH_ESP32)
+  // Arm the state machine and send the first attempt; loop() (via
+  // pumpInform()) drives resends and completion from here on.
+  if (!startInform(username, oid, instance, value)) return false;
+  return true;
+#else
+  (void)username; (void)oid; (void)instance; (void)value;
+  return false;
+#endif
+}
+
+int SnmpV3Agent::informState() {
+  return s_informLifecycle;
+}
+
+void SnmpV3Agent::onInformCompleted(void (*callback)(bool acked)) {
+  s_informCb = callback;
 }
 
 uint32_t SnmpV3Agent::engineBoots() { return s_state.clock.boots; }
@@ -455,6 +660,80 @@ bool SnmpV3Agent::connected() {
 #else
   return s_begun;
 #endif
+}
+
+SnmpV3Agent::AgentCounters_t SnmpV3Agent::counters() {
+  AgentCounters_t c;
+  c.inPkts            = s_state.counters.inPkts;
+  c.outResponses      = s_state.counters.outResponses;
+  c.droppedPkts       = s_state.counters.droppedPkts;
+  c.parseErrors       = s_state.counters.parseErrors;
+  c.authFailures      = s_state.counters.authFailures;
+  c.notInTimeWindows  = s_state.counters.notInTimeWindows;
+  c.trapsSent         = s_state.counters.trapsSent;
+  c.informsSent       = s_state.counters.informsSent;
+  c.informAcks        = s_state.counters.informAcks;
+  c.informTimeouts    = s_state.counters.informTimeouts;
+  return c;
+}
+
+void SnmpV3Agent::printDiagnostics(Print& p) {
+  static const char* kStateName[] = {"stopped", "listening", "run", "error"};
+  uint8_t st = state();
+  p.println(F("== SNMPv3 agent diagnostics =="));
+  p.print(F("state: "));
+  p.print(st);
+  p.print(F(" ("));
+  p.print(kStateName[st]);
+  p.print(F(")   connected: "));
+  p.println(connected() ? F("yes") : F("no"));
+
+  p.print(F("engineID ("));
+  p.print(engineIdLen());
+  p.print(F(" octets): "));
+  for (size_t i = 0; i < s_state.engineIdLen; i++) {
+    if (s_state.engineId[i] < 0x10) p.print('0');
+    p.print(s_state.engineId[i], HEX);
+  }
+  p.println();
+  p.print(F("engineBoots: "));
+  p.print(s_state.clock.boots);
+  p.print(F("   engineTime: "));
+  p.print(s_state.clock.time);
+  p.print(F(" s   maxMessageSize: "));
+  p.println(s_state.maxMessageSize);
+
+  p.print(F("users ("));
+  p.print(s_state.nUsers);
+  p.println(F("):"));
+  for (size_t i = 0; i < s_state.nUsers; i++) {
+    p.print(F("  ["));
+    p.print(i);
+    p.print(F("] "));
+    p.println(s_state.users[i].name);
+  }
+
+  AgentCounters_t c = counters();
+  p.println(F("counters:"));
+  p.print(F("  inPkts="));          p.print(c.inPkts);
+  p.print(F(" outResponses="));     p.print(c.outResponses);
+  p.print(F(" droppedPkts="));      p.print(c.droppedPkts);
+  p.print(F(" parseErrors="));      p.println(c.parseErrors);
+  p.print(F("  authFailures="));    p.print(c.authFailures);
+  p.print(F(" notInTimeWindows=")); p.println(c.notInTimeWindows);
+  p.print(F("  trapsSent="));       p.print(c.trapsSent);
+  p.print(F(" informsSent="));      p.print(c.informsSent);
+  p.print(F(" informAcks="));       p.print(c.informAcks);
+  p.print(F(" informTimeouts="));   p.println(c.informTimeouts);
+  p.println(F("usmStats (also served as 1.3.6.1.6.3.15.1.1.x.0):"));
+  p.print(F("  unsupportedSecLevels=")); p.print(s_state.stats[0]);
+  p.print(F(" notInTimeWindows="));      p.print(s_state.stats[1]);
+  p.print(F(" unknownUserNames="));      p.println(s_state.stats[2]);
+  p.print(F("  unknownEngineIDs="));     p.print(s_state.stats[3]);
+  p.print(F(" wrongDigests="));          p.print(s_state.stats[4]);
+  p.print(F(" decryptionErrors="));      p.println(s_state.stats[5]);
+  p.print(F("inform lifecycle: "));
+  p.println(informState());
 }
 
 // Process-wide singleton, Arduino style (like `WiFi`, `Serial2`).

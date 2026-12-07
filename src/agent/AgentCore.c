@@ -424,9 +424,17 @@ static int echoVarbind(const BerVarbind* reqVb, const uint8_t* in,
 // --- main entry -------------------------------------------------------------
 
 int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
-                 uint32_t nowMs, uint8_t* out, size_t cap, size_t* outLen) {
+                 uint32_t nowMs, uint8_t* out, size_t cap, size_t* outLen);
+
+// Impl of agentProcess (below): counters bookkeeping lives in the wrapper.
+static int agentProcessImpl(AgentState* s, const uint8_t* in0, size_t inLen,
+                            uint32_t nowMs, uint8_t* out, size_t cap,
+                            size_t* outLen) {
   *outLen = 0;
-  if (inLen < 16 || inLen > AGENT_MAX_MSG) return AGENT_ERR_DROP;
+  if (inLen < 16 || inLen > AGENT_MAX_MSG) {
+    s->counters.parseErrors++;               // malformed datagram (size)
+    return AGENT_ERR_DROP;
+  }
   // Working copy: the MAC check zeroes authParams in place, so the
   // input must be mutable (callers may pass const/read-only memory).
   static uint8_t s_msg[AGENT_MAX_MSG];
@@ -440,11 +448,17 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
   size_t spo, spl, sdo, sdl;
   int r = berDecodeV3Message(in, inLen, &ver, &msgId, &msgMax, &flags,
                              &secModel, &spo, &spl, &sdo, &sdl);
-  if (r < 0 || secModel != 3) return AGENT_ERR_DROP;
+  if (r < 0 || secModel != 3) {
+    s->counters.parseErrors++;
+    return AGENT_ERR_DROP;
+  }
 
   // 2) securityParameters
   SecParams sp;
-  if (decodeSecParams(in + spo, spl, flags, &sp) < 0) return AGENT_ERR_DROP;
+  if (decodeSecParams(in + spo, spl, flags, &sp) < 0) {
+    s->counters.parseErrors++;
+    return AGENT_ERR_DROP;
+  }
 
   bool reportable = (flags & 0x04) != 0;
   bool wantAuth = (flags & 0x01) != 0;
@@ -526,6 +540,7 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
   // timeliness (RFC 3414 §3.2: before the MAC check)
   if (usmTimelinessCheck(&s->clock, sp.boots, sp.time, nowMs) < 0) {
     s->stats[1]++;
+  s->counters.notInTimeWindows++;
     if (!reportable) return AGENT_NO_RESPONSE;
     size_t n = 0;
     if (buildReport(s, msgId, reqId, 1, s->stats[1], out, cap, &n) == 0) {
@@ -546,6 +561,7 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
     memcpy((void*)macRcv, saved, SNMPV3_SHA256_MAC);
     if (r < 0 || !ctMemEq(digest, saved, SNMPV3_SHA256_MAC)) {
       s->stats[4]++;
+  s->counters.authFailures++;
       if (!reportable) return AGENT_NO_RESPONSE;
       size_t n = 0;
       if (buildReport(s, msgId, reqId, 4, s->stats[4], out, cap, &n) == 0) {
@@ -591,6 +607,7 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
                         s_vbs, AGENT_MAX_VBS, &nvbs);
   if (r < 0) {
     // garbage after decrypt (or malformed plaintext)
+    s->counters.parseErrors++;
     if (wantPriv) {
       s->stats[5]++;
       if (!reportable) return AGENT_NO_RESPONSE;
@@ -802,6 +819,18 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
   return AGENT_RESPONSE;
 }
 
+// Public entry: counters bookkeeping around the impl (every drop point above
+// stays untouched). A malformed datagram shows up in both droppedPkts
+// (outcome) and parseErrors (cause).
+int agentProcess(AgentState* s, const uint8_t* in, size_t inLen,
+                 uint32_t nowMs, uint8_t* out, size_t cap, size_t* outLen) {
+  s->counters.inPkts++;
+  int r = agentProcessImpl(s, in, inLen, nowMs, out, cap, outLen);
+  if (r == AGENT_RESPONSE) s->counters.outResponses++;
+  else if (r == AGENT_ERR_DROP) s->counters.droppedPkts++;
+  return r;
+}
+
 // decodeIncomingPdu: scopedPDU region -> PDU fields + varbinds.
 // The varbind value offsets are rebased to the FULL plaintext buffer (the
 // caller's `plain`), so SET/echo can read value octets directly from it.
@@ -900,8 +929,13 @@ int agentBuildNotification(AgentState* s, const AgentUser* user,
   // Traps are fire-and-forget (reportable=0); informs expect a Response
   // (reportable=1) so the manager can Report on error (RFC 3412 §7.1).
   uint8_t flags = (pduTag == BER_TAG_INFORM_REQ) ? 0x07 : 0x03;
-  return assembleMessage(s, user, msgId, flags, s_pdu, (size_t)r,
-                         out, cap, outLen);
+  r = assembleMessage(s, user, msgId, flags, s_pdu, (size_t)r,
+                      out, cap, outLen);
+  if (r == 0) {
+    if (pduTag == BER_TAG_INFORM_REQ) s->counters.informsSent++;
+    else s->counters.trapsSent++;
+  }
+  return r;
 }
 
 void agentInformStart(AgentInform* inf, const uint8_t* msg, size_t msgLen,
@@ -941,7 +975,14 @@ int agentInformAck(AgentInform* inf, AgentState* s, const AgentUser* user,
   if (inf == NULL || !inf->active || s == NULL || user == NULL) return 0;
   if (respLen < 16 || respLen > AGENT_MAX_MSG) return 0;
 
-  static uint8_t buf[AGENT_MAX_MSG];
+  // Scratch buffers: this path reuses the file-scope request-path buffers
+  // (s_pdu, s_plain, s_vbs) instead of owning its own statics, which keeps
+  // ~12 KB of RAM free in sketches that never receive an inform Response
+  // (with --gc-sections, separate statics here are retained as soon as this
+  // function is linked, e.g. via the async inform pump). Safe: the Arduino
+  // call model is single-threaded and agentInformAck never runs inside
+  // agentProcessImpl, so these buffers are never live on two paths at once.
+  uint8_t* buf = s_pdu;
   memcpy(buf, resp, respLen);
 
   uint8_t ver; uint32_t msgId, msgMax; uint8_t flags, secModel;
@@ -977,22 +1018,22 @@ int agentInformAck(AgentInform* inf, AgentState* s, const AgentUser* user,
     if (r < 0 || !ctMemEq(digest, saved, SNMPV3_SHA256_MAC)) return 0;
   }
 
-  static uint8_t plain[AGENT_MAX_MSG];
+  uint8_t* plain = s_plain;
   size_t plainLen;
   if (flags & 0x02) {
-    if (sp.salt == NULL || sdl == 0 || sdl > sizeof plain) return 0;
+    if (sp.salt == NULL || sdl == 0 || sdl > sizeof s_plain) return 0;
     uint8_t iv[SNMPV3_AES_IV];
     usmAesMakeIv(iv, sp.boots, sp.time, sp.salt);
     if (usmAesCfbDecrypt(user->privKey, iv, buf + sdo, plain, sdl) < 0)
       return 0;
     plainLen = sdl;
   } else {
-    if (sdl < 2 || sdl > sizeof plain) return 0;
+    if (sdl < 2 || sdl > sizeof s_plain) return 0;
     memcpy(plain, buf + sdo, sdl);
     plainLen = sdl;
   }
 
-  static BerVarbind vbs[AGENT_MAX_VBS];
+  BerVarbind* vbs = s_vbs;
   uint8_t pduTag; uint32_t reqId, status, idx;
   size_t nvbs = 0;
   if (decodeIncomingPdu(plain, plainLen, &pduTag, &reqId, &status, &idx,

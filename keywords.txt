@@ -16,6 +16,11 @@ registerTable	KEYWORD2
 setTrapManager	KEYWORD2
 sendTrap	KEYWORD2
 sendInform	KEYWORD2
+sendInformAsync	KEYWORD2
+informState	KEYWORD2
+onInformCompleted	KEYWORD2
+counters	KEYWORD2
+printDiagnostics	KEYWORD2
 engineBoots	KEYWORD2
 loop	KEYWORD2
 USM	LITERAL1

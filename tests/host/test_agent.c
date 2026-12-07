@@ -20,9 +20,17 @@ static int checks = 0;
 #define ok_(cond, name) \
   do { checks++; if (!(cond)) { fails++; printf("  FAIL %s\n", name); } } while (0)
 
+// Per-section summary: print the checks added since the previous section
+// (checks/fails are cumulative for the file). Keeps the section counts
+// additive for tests/host/README.md.
+static int s_mark = 0;
+static void markSummary(void) {
+  printf("  %d checks, %d failures\n", checks - s_mark, fails);
+  s_mark = checks;
+}
+
 static AgentState s_agent;
 static uint8_t s_out[AGENT_MAX_MSG + 128];
-static size_t s_outLen;
 
 // --- hooks ------------------------------------------------------------------
 
@@ -737,7 +745,7 @@ static void test_m2(void) {
         "authNoPriv: UnsupportedSecLevels report");
   }
 
-  printf("  %d checks, %d failures\n", checks, fails);
+  markSummary();
 }
 
 static void test_engine_clock(void) {
@@ -759,11 +767,72 @@ static void test_engine_clock(void) {
       "engine clock: snmpEngineTime tracks wall time");
 
 
-  printf("  %d checks, %d failures\n", checks, fails);
+  markSummary();
+}
+
+// Diagnostic counters (v0.1.6): agentProcess tallies packets in/out, drops,
+// parse errors, and mirrors the wrongDigests / notInTimeWindows usmStats
+// events. Runs on a freshly re-initialised agent so the tallies are exact.
+static void test_counters(void) {
+  printf("== agent core: diagnostic counters ==\n");
+  agentInit(&s_agent, V_M2_ENGID, V_M2_ENGID_LEN, V_M2_BOOTS,
+            V_M2_INIT_MS, 1500);
+  ok_(agentAddUser(&s_agent, "telemetry", V_MSG_B_AUTHKEY, V_MSG_B_PRIVKEY) == 0,
+      "counters: fresh agent + user");
+
+  size_t n = 0;
+  // valid authPriv GET -> in + response, no failure tallies
+  ok_(agentProcess(&s_agent, V_REQ_GET, sizeof V_REQ_GET, V_M2_PROC_MS,
+                   s_out, sizeof s_out, &n) == AGENT_RESPONSE,
+      "counters: GET processed");
+  ok_(s_agent.counters.inPkts == 1 && s_agent.counters.outResponses == 1,
+      "counters: valid request tallied");
+  ok_(s_agent.counters.droppedPkts == 0 && s_agent.counters.parseErrors == 0 &&
+      s_agent.counters.authFailures == 0 &&
+      s_agent.counters.notInTimeWindows == 0,
+      "counters: clean request has no failures");
+
+  // malformed datagram -> drop + parse error
+  uint8_t junk[20];
+  memset(junk, 0xAA, sizeof junk);
+  ok_(agentProcess(&s_agent, junk, sizeof junk, V_M2_PROC_MS,
+                   s_out, sizeof s_out, &n) == AGENT_ERR_DROP,
+      "counters: junk dropped");
+  ok_(s_agent.counters.inPkts == 2 && s_agent.counters.droppedPkts == 1 &&
+      s_agent.counters.parseErrors == 1,
+      "counters: junk counted as in + drop + parse error");
+
+  // replay (same msgId) -> silent NO_RESPONSE: an input, not a drop
+  ok_(agentProcess(&s_agent, V_REQ_GET, sizeof V_REQ_GET, V_M2_PROC_MS,
+                   s_out, sizeof s_out, &n) == AGENT_NO_RESPONSE,
+      "counters: replay silent");
+  ok_(s_agent.counters.inPkts == 3 && s_agent.counters.droppedPkts == 1 &&
+      s_agent.counters.parseErrors == 1,
+      "counters: replay is an input, not a drop");
+
+  // tampered MAC -> wrongDigests report (a response) + authFailures mirror
+  uint8_t bad[600];
+  memcpy(bad, V_REQ_GET, sizeof V_REQ_GET);
+  bad[sizeof V_REQ_GET - 1] ^= 0xFF;
+  ok_(agentProcess(&s_agent, bad, sizeof V_REQ_GET, V_M2_PROC_MS,
+                   s_out, sizeof s_out, &n) == AGENT_RESPONSE,
+      "counters: tamper reported");
+  ok_(s_agent.counters.authFailures == 1 && s_agent.stats[4] == 1,
+      "counters: authFailures mirrors usmStatsWrongDigests");
+  ok_(s_agent.counters.outResponses == 2, "counters: report is a response");
+
+  // stale engine time -> notInTimeWindows report + mirror
+  ok_(agentProcess(&s_agent, V_REQ_STALE, sizeof V_REQ_STALE, V_M2_PROC_MS,
+                   s_out, sizeof s_out, &n) == AGENT_RESPONSE,
+      "counters: stale reported");
+  ok_(s_agent.counters.notInTimeWindows == 1 && s_agent.stats[1] == 1,
+      "counters: notInTimeWindows mirrors usmStatsNotInTimeWindows");
+  markSummary();
 }
 
 int test_agent(void) {
   test_m2();
   test_engine_clock();
+  test_counters();
   return fails;
 }

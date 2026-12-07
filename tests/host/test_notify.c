@@ -59,6 +59,11 @@ static void agent_setup(void) {
 
 // --- notification inspection ------------------------------------------------
 
+// Keys used by inspectNotification for MAC/priv verification; the per-user
+// test switches these to the second user's localized keys (then restores).
+static const uint8_t* s_iaKey = V_MSG_B_AUTHKEY;
+static const uint8_t* s_ipKey = V_MSG_B_PRIVKEY;
+
 // Decode a notification datagram: verify MAC, decrypt, return PDU fields +
 // plaintext scopedPDU region. Mirrors test_agent.c's inspectResponse.
 static int inspectNotification(const uint8_t* msg, size_t len,
@@ -91,7 +96,7 @@ static int inspectNotification(const uint8_t* msg, size_t len,
     memcpy(macCopy, msg, len);
     memset(macCopy + spo + tlv[4].off, 0, SNMPV3_SHA256_MAC);
     uint8_t digest[SNMPV3_SHA256_KEY];
-    if (usmHmacSha256(V_MSG_B_AUTHKEY, SNMPV3_SHA256_KEY,
+    if (usmHmacSha256(s_iaKey, SNMPV3_SHA256_KEY,
                       macCopy, len, digest) < 0) return -1;
     if (memcmp(digest, msg + spo + tlv[4].off, SNMPV3_SHA256_MAC) != 0)
       return -2;  // MAC mismatch
@@ -109,7 +114,7 @@ static int inspectNotification(const uint8_t* msg, size_t len,
                        (int32_t*)&time) < 0) return -1;
     uint8_t iv[SNMPV3_AES_IV];
     usmAesMakeIv(iv, boots, time, msg + spo + tlv[5].off);
-    if (usmAesCfbDecrypt(V_MSG_B_PRIVKEY, iv, body, plain, bodyLen) < 0)
+    if (usmAesCfbDecrypt(s_ipKey, iv, body, plain, bodyLen) < 0)
       return -1;
   } else {
     if (bodyLen > 600) return -1;
@@ -361,6 +366,113 @@ static void test_trap_generic(void) {
   }
 }
 
+// Per-user notifications (v0.1.6): agentBuildNotification takes the source
+// user, so secParams userName and the MAC/priv keys follow the chosen user.
+static void test_notify_per_user(void) {
+  printf("== notifications: per-user source ==\n");
+
+  // Second user with its own localized keys, exactly as SnmpV3Agent::addUser
+  // derives them (SHA-256 Ku; AES priv key = first 16 octets).
+  static const uint8_t authPw[]  = "watchdog-secret-1";   // >= 8 octets
+  static const uint8_t privPw[]  = "privacy-pass-1";
+  uint8_t wAuth[SNMPV3_SHA256_KEY], wKu[SNMPV3_SHA256_KEY];
+  uint8_t wPriv[SNMPV3_AES128_KEY];
+  ok_(usmKeyLocalize(authPw, sizeof authPw - 1, V_M2_ENGID, V_M2_ENGID_LEN,
+                     wKu) == USM_ERR_OK, "per-user: localize auth key");
+  memcpy(wAuth, wKu, sizeof wAuth);
+  ok_(usmKeyLocalize(privPw, sizeof privPw - 1, V_M2_ENGID, V_M2_ENGID_LEN,
+                     wKu) == USM_ERR_OK, "per-user: localize priv key");
+  memcpy(wPriv, wKu, sizeof wPriv);
+  ok_(agentAddUser(&s_agent, "watchdog", wAuth, wPriv) == 1,
+      "per-user: add user watchdog (idx 1)");
+  ok_(agentFindUser(&s_agent, "watchdog") == &s_agent.users[1] &&
+      agentFindUser(&s_agent, "nobody") == NULL,
+      "per-user: agentFindUser lookup");
+
+  // Build as watchdog: secParams userName + MAC/priv keys follow.
+  uint8_t msg[AGENT_MAX_MSG + 64]; size_t msgLen = 0;
+  int r = agentBuildNotification(&s_agent, &s_agent.users[1], BER_TAG_TRAP_V2,
+                                 0x701, 0x701, kSysNameOid, 9, 123456,
+                                 V_M2_PROC_MS, NULL, msg, sizeof msg, &msgLen);
+  ok_(r == 0 && msgLen > 0, "per-user: trap built as watchdog");
+
+  uint8_t ver; uint32_t mid, msize; uint8_t fl, sm;
+  size_t spo, spl, sdo, sdl;
+  ok_(berDecodeV3Message(msg, msgLen, &ver, &mid, &msize, &fl, &sm,
+                         &spo, &spl, &sdo, &sdl) >= 0,
+      "per-user: envelope parses");
+  size_t pos = 0; uint8_t tag; size_t tl;
+  ok_(berDecodeTlv(msg + spo, spl, &pos, &tag, &tl) >= 0,
+      "per-user: secParams sequence");
+  const uint8_t* uName = NULL; size_t uNameLen = 0;
+  for (int i = 0; i < 4; i++) {   // engineID, boots, time, userName
+    if (berDecodeTlv(msg + spo, spl, &pos, &tag, &tl) < 0) break;
+    if (i == 3) { uName = msg + spo + pos; uNameLen = tl; }
+    pos += tl;
+  }
+  ok_(uNameLen == 8 && memcmp(uName, "watchdog", 8) == 0,
+      "per-user: secParams userName is watchdog");
+
+  // MAC/priv keys are the watchdog keys, not the first user's.
+  s_iaKey = wAuth; s_ipKey = wPriv;
+  uint8_t pduTag, flags; uint32_t reqId;
+  BerVarbind vbs[4]; size_t nvbs = 0;
+  uint8_t plain[600]; size_t plainLen = 0;
+  ok_(inspectNotification(msg, msgLen, &pduTag, &reqId, &flags,
+                          vbs, 4, &nvbs, plain, &plainLen) == 0,
+      "per-user: watchdog MAC verifies + decrypts");
+  s_iaKey = V_MSG_B_AUTHKEY; s_ipKey = V_MSG_B_PRIVKEY;
+
+  // First user unchanged: still named telemetry.
+  r = agentBuildNotification(&s_agent, &s_agent.users[0], BER_TAG_TRAP_V2,
+                             0x702, 0x702, kSysNameOid, 9, 123456,
+                             V_M2_PROC_MS, NULL, msg, sizeof msg, &msgLen);
+  ok_(r == 0, "per-user: trap built as telemetry");
+  ok_(berDecodeV3Message(msg, msgLen, &ver, &mid, &msize, &fl, &sm,
+                         &spo, &spl, &sdo, &sdl) >= 0,
+      "per-user: telemetry envelope parses");
+  pos = 0;
+  ok_(berDecodeTlv(msg + spo, spl, &pos, &tag, &tl) >= 0,
+      "per-user: telemetry secParams sequence");
+  uName = NULL; uNameLen = 0;
+  for (int i = 0; i < 4; i++) {
+    if (berDecodeTlv(msg + spo, spl, &pos, &tag, &tl) < 0) break;
+    if (i == 3) { uName = msg + spo + pos; uNameLen = tl; }
+    pos += tl;
+  }
+  ok_(uNameLen == 9 && memcmp(uName, "telemetry", 9) == 0,
+      "per-user: first-user trap still names telemetry");
+}
+
+// Diagnostic counters (v0.1.6): agentBuildNotification tallies traps vs
+// informs; failed builds are not counted.
+static void test_notify_counters(void) {
+  printf("== notifications: counters ==\n");
+  uint8_t msg[AGENT_MAX_MSG + 64]; size_t msgLen = 0;
+  uint32_t t0 = s_agent.counters.trapsSent;
+  uint32_t i0 = s_agent.counters.informsSent;
+
+  int r = agentBuildNotification(&s_agent, &s_agent.users[0], BER_TAG_TRAP_V2,
+                                 0x801, 0x801, kSysNameOid, 9, 123456,
+                                 V_M2_PROC_MS, NULL, msg, sizeof msg, &msgLen);
+  ok_(r == 0 && msgLen > 0 && s_agent.counters.trapsSent == t0 + 1,
+      "counters: trap build bumps trapsSent");
+  r = agentBuildNotification(&s_agent, &s_agent.users[0], BER_TAG_INFORM_REQ,
+                             0x802, 0x802, kSysNameOid, 9, 123456,
+                             V_M2_PROC_MS, NULL, msg, sizeof msg, &msgLen);
+  ok_(r == 0 && msgLen > 0 && s_agent.counters.informsSent == i0 + 1,
+      "counters: inform build bumps informsSent");
+  ok_(s_agent.counters.trapsSent == t0 + 1, "counters: inform leaves trapsSent");
+
+  // Invalid PDU tag -> build fails, nothing counted.
+  r = agentBuildNotification(&s_agent, &s_agent.users[0], 0x99,
+                             0x803, 0x803, kSysNameOid, 9, 123456,
+                             V_M2_PROC_MS, NULL, msg, sizeof msg, &msgLen);
+  ok_(r < 0 && s_agent.counters.informsSent == i0 + 1 &&
+      s_agent.counters.trapsSent == t0 + 1,
+      "counters: failed build not counted");
+}
+
 static void test_inform(void) {
   printf("== notifications: inform (M3) ==\n");
   uint8_t msg[AGENT_MAX_MSG + 64];
@@ -467,6 +579,8 @@ int test_notify(void) {
   test_trap();
   test_trap_value();
   test_trap_generic();
+  test_notify_per_user();
+  test_notify_counters();
   test_inform();
   test_inform_state_machine();
   test_inform_ack();

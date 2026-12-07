@@ -1,6 +1,6 @@
 // SnmpV3Agent.h — public API for the ESP32-SNMPv3-Agent library
 //
-// Status: v0.1.5 — the class surface is final for v0.1 and fully implemented
+// Status: v0.1.6 — the class surface is final for v0.1 and fully implemented
 // (BER codec, USM authPriv, MIB tree, agent dispatch, v3 traps/informs). This
 // header is what <SnmpV3Agent.h> and the library-name header
 // <ESP32-SNMPv3-Agent.h> both expose. See docs/ROADMAP.md for milestone
@@ -28,6 +28,8 @@
 #include <WiFi.h>
 #include <IPAddress.h>
 #endif
+
+class Print;   // Arduino Print/Stream (printDiagnostics); fwd-declared
 
 #include "mib/MIB.h"
 
@@ -120,9 +122,58 @@ class SnmpV3Agent {
   // (max 3 retries / 5 s total). Returns true when acknowledged. The value
   // overloads behave like sendTrap's.
   // NOTE: blocks loop() for up to 5 s while awaiting the acknowledgement.
+  // For sketches that cannot afford the pause, use sendInformAsync().
   bool sendInform(const char* oid, uint32_t instance = 0);
   bool sendInform(const char* oid, uint32_t instance, int32_t value);
   bool sendInform(const char* oid, uint32_t instance, const char* value);
+
+  // --- per-user notifications ----------------------------------------------
+  // The no-username overloads above send as the FIRST registered user.
+  // These variants send as the named user instead (the manager must have
+  // that user's credentials, e.g. a read-only user for traps). Returns
+  // false when the username is not registered. Generic traps can be sent
+  // per-user via sendTrap(username, "1.3.6.1.6.3.1.1.5.x").
+  bool sendTrap(const char* username, const char* oid, uint32_t instance = 0);
+  bool sendTrap(const char* username, const char* oid, uint32_t instance,
+                int32_t value);
+  bool sendTrap(const char* username, const char* oid, uint32_t instance,
+                const char* value);
+  bool sendInform(const char* username, const char* oid,
+                  uint32_t instance = 0);
+  bool sendInform(const char* username, const char* oid, uint32_t instance,
+                  int32_t value);
+  bool sendInform(const char* username, const char* oid, uint32_t instance,
+                  const char* value);
+
+  // --- non-blocking inform ---------------------------------------------------
+  // Start an inform WITHOUT blocking: builds and sends the first attempt and
+  // arms the retry state machine; loop() then drives resends and completion
+  // (ack detection on the notification socket, RFC 3416 retry schedule).
+  // Returns false when another inform is still in flight (only one at a
+  // time), the username is unknown, or the datagram could not be built/sent.
+  bool sendInformAsync(const char* oid, uint32_t instance = 0);
+  bool sendInformAsync(const char* oid, uint32_t instance, int32_t value);
+  bool sendInformAsync(const char* oid, uint32_t instance, const char* value);
+  bool sendInformAsync(const char* username, const char* oid,
+                       uint32_t instance = 0);
+  bool sendInformAsync(const char* username, const char* oid,
+                       uint32_t instance, int32_t value);
+  bool sendInformAsync(const char* username, const char* oid,
+                       uint32_t instance, const char* value);
+
+  // Inform lifecycle, reported by informState():
+  //   0 = idle (no async inform started yet)
+  //   1 = in flight (awaiting ack / retrying)
+  //   2 = last async inform acknowledged
+  //   3 = last async inform failed (no ack within 5 s / not sent)
+  // While an inform is in flight, the blocking sendInform() returns false
+  // immediately rather than corrupting the pending one.
+  int informState();
+
+  // Optional completion callback, invoked from loop() when an inform
+  // finishes: acked == true when the NMS acknowledged it. Fires for
+  // blocking and async informs alike. Pass NULL to remove.
+  void onInformCompleted(void (*callback)(bool acked));
 
   // --- standard (generic) traps ---------------------------------------------
   // Zero-payload generic traps from SNMPv2-MIB (1.3.6.1.6.3.1.1.5.x).
@@ -130,6 +181,23 @@ class SnmpV3Agent {
   bool sendColdStart();             // .1 — RFC 3418 coldStart
   bool sendWarmStart();             // .2 — RFC 3418 warmStart
   bool sendAuthenticationFailure(); // .5 — RFC 3418 authenticationFailure
+
+  // --- diagnostics -----------------------------------------------------------
+  // Snapshot of the debug counters (packets in/out, drops, parse errors,
+  // auth failures, time-window rejections, traps/informs sent, inform
+  // acks/timeouts). Cheap — read whenever you like.
+  // usmStats (wrongDigests, notInTimeWindows, ...) are additionally served
+  // as regular MIB objects (1.3.6.1.6.3.15.1.1.x.0).
+  struct AgentCounters_t {          // mirrors src/agent/AgentCore.h
+    uint32_t inPkts, outResponses, droppedPkts, parseErrors;
+    uint32_t authFailures, notInTimeWindows;
+    uint32_t trapsSent, informsSent, informAcks, informTimeouts;
+  };
+  AgentCounters_t counters();
+
+  // Human-readable dump of engine + state + counters (Serial etc.). Useful
+  // first stop when a manager cannot reach the agent.
+  void printDiagnostics(Print& p);
 
   // --- introspection --------------------------------------------------------
   uint32_t engineBoots();  // current value of snmpEngineBoots
@@ -139,9 +207,14 @@ class SnmpV3Agent {
   bool     connected();    // Wi-Fi + UDP socket healthy
 
  private:
-  // Notification builders shared by the public overloads (value may be NULL).
-  bool sendTrap(const char* oid, uint32_t instance, const MibValue* value);
-  bool sendInform(const char* oid, uint32_t instance, const MibValue* value);
+  // Notification builders shared by the public overloads (username NULL =
+  // first registered user; value may be NULL).
+  bool sendTrap(const char* username, const char* oid, uint32_t instance,
+                const MibValue* value);
+  bool sendInform(const char* username, const char* oid, uint32_t instance,
+                  const MibValue* value);
+  bool sendInformAsync(const char* username, const char* oid,
+                       uint32_t instance, const MibValue* value);
 };
 
 // Process-wide singleton, Arduino style (like `WiFi`, `Serial2`).
