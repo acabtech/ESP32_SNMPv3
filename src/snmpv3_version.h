@@ -7,11 +7,11 @@
 #ifndef SNMPV3_VERSION_H
 #define SNMPV3_VERSION_H
 
-#define SNMPV3_AGENT_VERSION "0.1.5"
+#define SNMPV3_AGENT_VERSION "0.1.6"
 
 #define SNMPV3_AGENT_NAME "ESP32-SNMPv3-Agent"
 
-// Convenience: "ESP32-SNMPv3-Agent 0.1.5" (string-literal concatenation).
+// Convenience: "ESP32-SNMPv3-Agent 0.1.6" (string-literal concatenation).
 #define SNMPV3_AGENT_NAME_VERSION SNMPV3_AGENT_NAME " " SNMPV3_AGENT_VERSION
 
 #endif  // SNMPV3_VERSION_H

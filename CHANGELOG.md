@@ -2,6 +2,55 @@
 
 All notable changes to ESP32-SNMPv3-Agent. Format: Keep a Changelog 1.1.
 
+## [0.1.6] — 2026-12-07
+
+Feature release on top of 0.1.5: non-blocking informs, per-user
+notifications and agent diagnostics. No breaking API changes; all
+additions are new methods or overloads.
+
+### Added
+- **Non-blocking inform.** `sendInformAsync()` arms the (already
+  host-tested) retry state machine and returns immediately; `loop()` — via
+  `SNMPv3.loop()` — drives resends on the RFC 3416 schedule and ack
+  detection on the notification socket. Completion is polled with
+  `informState()` (0 idle / 1 in flight / 2 acked / 3 failed) or pushed via
+  `onInformCompleted(void (*)(bool acked))`. Only one inform can be in
+  flight at a time; the blocking `sendInform()` now returns `false` while
+  one is pending instead of corrupting it. `examples/async_inform`
+  demonstrates the pattern.
+- **Per-user notifications.** `sendTrap` / `sendInform` /
+  `sendInformAsync` accept an optional `username` first argument and send
+  as that registered user (secParams userName + localized keys); the
+  no-username overloads keep the previous behaviour (first registered
+  user). Returns `false` for an unknown user. Generic traps can be sent
+  per-user via `sendTrap(username, "1.3.6.1.6.3.1.1.5.x")`.
+- **Agent diagnostics.** A debug counter set in the agent state — packets
+  in / responses out / dropped / parse errors / auth failures /
+  not-in-time-window rejections / traps sent / informs sent / inform acks /
+  inform timeouts — exposed via `counters()` and a human-readable
+  `printDiagnostics(Print&)` dump (state, users, engine, counters,
+  usmStats). Counters live in the C core (`agentProcess()` and
+  `agentBuildNotification()`), are zero-cost on the wire, and are covered
+  by host tests.
+
+### Changed
+- **RAM-neutral for trap-only sketches (ESP32-S2 matters).** The async
+  inform pump is armed lazily: `loop()` dispatches through a function
+  pointer that `startInform()` sets, so sketches that never send informs
+  garbage-collect the entire inform machinery (retry state, ack verifier,
+  receive scratch — about 3 KB that a plain `loop()` call would have
+  retained on every sketch). Likewise `agentInformAck()` reuses the
+  request-path scratch buffers (`s_pdu`/`s_plain`/`s_vbs`) instead of
+  owning ~12 KB of separate statics. Net cost for sketches that do not
+  send notifications or informs: the 40-byte counter struct. Sketches
+  using async/blocking informs pay ~2.9 KB (one shared receive buffer plus
+  inform state) — measured on esp32s2, the tightest target.
+- `tests/host`: section summaries in `test_agent.c` now print per-section
+  deltas (they were cumulative snapshots, which inflated the v0.1.5 total).
+  True totals: 2,897 checks at v0.1.5 → 2,927 checks at v0.1.6 (13 counter
+  checks in the agent suite, 17 in the notify suite: per-user source and
+  notification counters).
+
 ## [0.1.5] — 2026-12-07
 
 Feature release on top of 0.1.4: the public API now exposes MIB value

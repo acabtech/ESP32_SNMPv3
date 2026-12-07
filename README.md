@@ -94,6 +94,14 @@ for the no-jargon primer.
    `setSystemInfo()` fills in the SNMPv2-MIB system group (sysDescr, sysName,
    sysContact, sysLocation).
 
+   Notifications: `sendTrap` / `sendInform` (+ `int32_t` / `const char*`
+   value overloads and generic `sendColdStart()` / `sendWarmStart()` /
+   `sendAuthenticationFailure()`), a `username` first argument to send as a
+   specific registered user, and `sendInformAsync()` / `informState()` /
+   `onInformCompleted()` when the 5 s blocking ack wait is unacceptable
+   (see `examples/async_inform`). `printDiagnostics(Serial)` dumps state,
+   users and packet counters for troubleshooting.
+
 3. Flash the flagship example and poll it:
 
    ```bash
