@@ -105,8 +105,10 @@ int usmHmacSha256(const uint8_t* key, size_t keyLen,
 
 // --- AES-128 CFB (RFC 3826 §3.1.3 / §3.1.4) --------------------------------
 // CFB with full 16-octet feedback: keystream_i = E(feedback_i);
-// ciphertext_i = plaintext_i XOR keystream_i; feedback_{i+1} = ciphertext_i
-// (the ciphertext side varies: `out` when encrypting, `in` when decrypting).
+// ciphertext_i = plaintext_i XOR keystream_i; feedback_{i+1} = ciphertext_i.
+// In-place operation (in == out) is supported: for a full block the feedback
+// is captured before the XOR loop writes over it (decryption) or is computed
+// from `in` before `out` is written (encryption).
 // A final partial block XORs the r leading keystream octets; no padding.
 static int usmAesCfb(const uint8_t key[16], uint8_t iv[16],
                      const uint8_t* in, uint8_t* out, size_t len,
@@ -118,11 +120,17 @@ static int usmAesCfb(const uint8_t key[16], uint8_t iv[16],
     uint8_t ks[16];
     if (crypto_aes128_enc(key, feedback, ks) != 0) return USM_ERR_CRYPTO;
     size_t chunk = (len - off < 16) ? (len - off) : 16;
-    for (size_t i = 0; i < chunk; i++) out[off + i] = (uint8_t)(in[off + i] ^ ks[i]);
-    if (chunk == 16) {   // full block: next feedback = this ciphertext block
-      const uint8_t* ct = ciphertextIsOut ? (out + off) : (in + off);
-      memcpy(feedback, ct, 16);
+    if (chunk == 16) {   // full block: capture ciphertext for next feedback
+      // Before the XOR loop: with in == out (in-place decryption) the XOR
+      // overwrites the ciphertext with plaintext, so it cannot be read after.
+      if (ciphertextIsOut) {
+        for (size_t i = 0; i < 16; i++)
+          feedback[i] = (uint8_t)(in[off + i] ^ ks[i]);
+      } else {
+        memcpy(feedback, in + off, 16);
+      }
     }
+    for (size_t i = 0; i < chunk; i++) out[off + i] = (uint8_t)(in[off + i] ^ ks[i]);
     off += chunk;
   }
   memcpy(iv, feedback, 16);  // running state for chained messages

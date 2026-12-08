@@ -78,6 +78,25 @@ static void test_cfb(void) {
     usmAesCfbEncrypt(v->key, iv, v->pt + h, b + h, v->ptLen - h);
     ok_(memcmp(a, b, v->ptLen) == 0, "AES-128-CFB chained == one-shot");
   }
+  // in-place operation (in == out): decryption must capture the ciphertext
+  // feedback before the XOR overwrites it, so in-place == out-of-place
+  {
+    const CfbVec* v = &VEC_CFB[1];
+    uint8_t iv[16], ref[128], buf[128];
+    usmAesMakeIv(iv, v->boots, v->time, v->salt);
+    usmAesCfbDecrypt(v->key, iv, v->ct, ref, v->ptLen);   // out-of-place
+    memcpy(buf, v->ct, v->ptLen);
+    usmAesMakeIv(iv, v->boots, v->time, v->salt);
+    usmAesCfbDecrypt(v->key, iv, buf, buf, v->ptLen);     // in-place
+    ok_(memcmp(buf, ref, v->ptLen) == 0, "AES-128-CFB in-place decrypt == out-of-place");
+    ok_(memcmp(buf, v->pt, v->ptLen) == 0, "AES-128-CFB in-place decrypt == plaintext");
+
+    uint8_t iv2[16], buf2[128];
+    usmAesMakeIv(iv2, v->boots, v->time, v->salt);
+    memcpy(buf2, v->pt, v->ptLen);
+    usmAesCfbEncrypt(v->key, iv2, buf2, buf2, v->ptLen);  // in-place
+    ok_(memcmp(buf2, v->ct, v->ptLen) == 0, "AES-128-CFB in-place encrypt == oracle");
+  }
 }
 
 static void test_flags(void) {

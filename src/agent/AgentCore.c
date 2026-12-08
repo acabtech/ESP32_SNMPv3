@@ -532,19 +532,9 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
     return AGENT_ERR_DROP;
   }
 
-  // timeliness (RFC 3414 §3.2: before the MAC check)
-  if (usmTimelinessCheck(&s->clock, sp.boots, sp.time, nowMs) < 0) {
-    s->stats[1]++;
-    if (!reportable) return AGENT_NO_RESPONSE;
-    size_t n = 0;
-    if (buildReport(s, msgId, reqId, 1, s->stats[1], out, cap, &n) == 0) {
-      *outLen = n;
-      return AGENT_RESPONSE;
-    }
-    return AGENT_ERR_DROP;
-  }
-
-  // MAC verify: zero authParams in place, HMAC, compare, restore.
+  // MAC verify first (RFC 3414 §3.2 step 5: usmStatsWrongDigests), then the
+  // timeliness window (step 6: usmStatsNotInTimeWindows). Zero authParams in
+  // place, HMAC, compare, restore.
   {
     uint8_t digest[SNMPV3_SHA256_KEY];
     const uint8_t* macRcv = in + spo + sp.authParamsOff;
@@ -563,6 +553,18 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
       }
       return AGENT_ERR_DROP;
     }
+  }
+
+  // timeliness (RFC 3414 §3.2 step 6: after MAC verification)
+  if (usmTimelinessCheck(&s->clock, sp.boots, sp.time, nowMs) < 0) {
+    s->stats[1]++;
+    if (!reportable) return AGENT_NO_RESPONSE;
+    size_t n = 0;
+    if (buildReport(s, msgId, reqId, 1, s->stats[1], out, cap, &n) == 0) {
+      *outLen = n;
+      return AGENT_RESPONSE;
+    }
+    return AGENT_ERR_DROP;
   }
 
   // replay cache (authenticated messages only; silent drop on repeat)
