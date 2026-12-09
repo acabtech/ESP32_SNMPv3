@@ -88,7 +88,8 @@ int usmHmacSha256(const uint8_t* key, size_t keyLen,
 // XORed with the r most significant octets of the output block (no padding).
 // `iv` is the running feedback value: pass IV = boots||time||salt for the
 // first call; both functions consume/update it block-by-block (decrypt and
-// encrypt are the same byte operation — XOR with E(feedback)).
+// encrypt are the same byte operation — XOR with E(feedback)). In-place
+// operation (in == out) is supported.
 void usmAesMakeIv(uint8_t iv[SNMPV3_AES_IV], uint32_t boots, uint32_t time,
                   const uint8_t salt[SNMPV3_PRIV_SALT]);
 // Both return USM_ERR_OK, or USM_ERR_CRYPTO if the backend AES primitive
