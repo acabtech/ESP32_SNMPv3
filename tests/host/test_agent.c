@@ -136,6 +136,54 @@ static size_t makeRequest(uint8_t* out, size_t cap,
   return msgLen;
 }
 
+// Build an authPriv request whose msgData ciphertext is empty (0-length
+// OCTET STRING): MAC verifies, but the decrypt gate fails (issue 61).
+static size_t makeEmptyCiphertextRequest(uint8_t* out, size_t cap,
+                                         uint32_t msgId) {
+  static uint8_t sec[256], scoped[128], pdu[64];
+  uint8_t plain[64];
+  size_t secLen = 0;
+  int r = berEncodePdu(pdu, sizeof pdu, BER_TAG_GET_REQ, 4243, 0, 0, NULL, 0);
+  if (r < 0) return 0;
+  (void)berEncodeScopedPdu(scoped, sizeof scoped, V_M2_ENGID, V_M2_ENGID_LEN,
+                           (const uint8_t*)"", 0, pdu, (size_t)r);
+  // The scopedPDU above is only built to exercise the path; the ciphertext
+  // handed to the message is intentionally empty (decrypt gate fails).
+  static const uint8_t zeroAuth[SNMPV3_SHA256_MAC] = {0};
+  r = usmBuildSecurityParams(sec, sizeof sec, V_M2_ENGID, V_M2_ENGID_LEN,
+                             V_M2_BOOTS, V_M2_REQ_TIME,
+                             (const uint8_t*)"telemetry", 9,
+                             zeroAuth, kSalt1, &secLen);
+  if (r < 0) return 0;
+  // privFlag set, but the ciphertext content is empty
+  r = berEncodeV3Message(out, cap, msgId, 65507, 0x07, 3, sec, secLen,
+                         plain, 0);
+  if (r < 0) return 0;
+  size_t msgLen = (size_t)r;
+
+  // MAC patch (zero authParams in place, HMAC, splice)
+  uint8_t ver; uint32_t mid, msize; uint8_t fl, sm;
+  size_t spo, spl, sdo, sdl;
+  if (berDecodeV3Message(out, msgLen, &ver, &mid, &msize, &fl, &sm,
+                         &spo, &spl, &sdo, &sdl) < 0) return 0;
+  size_t pos = 0; uint8_t tag; size_t len;
+  if (berDecodeTlv(out + spo, spl, &pos, &tag, &len) < 0) return 0;
+  size_t seqEnd = pos + len;
+  for (int i = 0; i < 4; i++) {   // engineID, boots, time, userName
+    if (berDecodeTlv(out + spo, seqEnd, &pos, &tag, &len) < 0) return 0;
+    pos += len;
+  }
+  if (berDecodeTlv(out + spo, seqEnd, &pos, &tag, &len) < 0 || len != 24)
+    return 0;
+  size_t authAbs = spo + pos;
+  memset(out + authAbs, 0, SNMPV3_SHA256_MAC);
+  uint8_t digest[SNMPV3_SHA256_KEY];
+  if (usmHmacSha256(V_MSG_B_AUTHKEY, SNMPV3_SHA256_KEY, out, msgLen, digest) < 0)
+    return 0;
+  memcpy(out + authAbs, digest, SNMPV3_SHA256_MAC);
+  return msgLen;
+}
+
 // --- response inspection -----------------------------------------------------
 
 // Decode a response datagram: verify MAC (if flagged), decrypt (if flagged),
@@ -703,6 +751,58 @@ static void test_m2(void) {
   printf("  %d checks, %d failures\n", checks, fails);
 }
 
+// Issue 61: an AES decrypt gate failure (empty ciphertext with privFlag set)
+// must increment usmStatsDecryptionErrors and emit a decryptionError Report,
+// like every sibling security-gate failure.
+static void test_decrypt_failure_report(void) {
+  printf("== agent: decryptionError on decrypt gate failure (issue 61) ==\n");
+  agent_setup();
+
+  uint8_t req[700];
+  size_t rl = makeEmptyCiphertextRequest(req, sizeof req, 911);
+  ok_(rl > 0, "decrypt-fail: empty-ciphertext request built");
+
+  uint32_t before = s_agent.stats[5];
+  size_t n = 0;
+  int res = agentProcess(&s_agent, req, rl, V_M2_PROC_MS,
+                         s_out, sizeof s_out, &n);
+  ok_(res == AGENT_RESPONSE, "decrypt-fail: report");
+  ok_(s_agent.stats[5] == before + 1, "decrypt-fail: DecryptionErrors++");
+  uint8_t pduTag; uint32_t reqId, status, idx;
+  BerVarbind vbs[2]; size_t nvbs = 0;
+  uint8_t plain[600]; size_t plainLen = 0;
+  ok_(inspectResponse(s_out, n, &pduTag, &reqId, &status, &idx,
+                      vbs, 2, &nvbs, plain, &plainLen) == 0,
+      "decrypt-fail: report parses");
+  ok_(pduTag == BER_TAG_REPORT, "decrypt-fail: Report PDU");
+  ok_(nvbs == 1 && vbs[0].nameLen == 11 &&
+      memcmp(vbs[0].name, kStatsOid[5], 11 * sizeof(uint32_t)) == 0,
+      "decrypt-fail: usmStatsDecryptionErrors report");
+
+  printf("  %d checks, %d failures\n", checks, fails);
+}
+
+// Issue 62: agentInit must reject (not clip) an oversized engine ID.
+static void test_agent_init_oversize_engineid(void) {
+  printf("== agent: agentInit rejects oversized engineId (issue 62) ==\n");
+  AgentState s;
+  uint8_t bigEngid[33];
+  memset(bigEngid, 0xAB, sizeof bigEngid);
+
+  ok_(agentInit(&s, bigEngid, sizeof bigEngid, V_M2_BOOTS,
+                V_M2_INIT_MS, 1500) == -1,
+      "init: 33-octet engineId rejected");
+  ok_(s.engineIdLen == 0, "init: rejected init left state unusable");
+
+  ok_(agentInit(&s, bigEngid, 32, V_M2_BOOTS, V_M2_INIT_MS, 1500) == 0,
+      "init: 32-octet engineId accepted");
+  ok_(s.engineIdLen == 32, "init: 32-octet engineId stored whole");
+  ok_(agentInit(&s, NULL, 5, V_M2_BOOTS, V_M2_INIT_MS, 1500) == -1,
+      "init: NULL engineId rejected");
+
+  printf("  %d checks, %d failures\n", checks, fails);
+}
+
 static void test_engine_clock(void) {
   printf("== engine clock (M2) ==\n");
   agent_setup();
@@ -727,6 +827,8 @@ static void test_engine_clock(void) {
 
 int test_agent(void) {
   test_m2();
+  test_decrypt_failure_report();
+  test_agent_init_oversize_engineid();
   test_engine_clock();
   return fails;
 }

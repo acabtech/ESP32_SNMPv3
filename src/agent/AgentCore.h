@@ -65,9 +65,13 @@ typedef struct {
 
 // One-time init. `nowMs` seeds the engine-time anchor; boots must already be
 // incremented by the caller (from the store) per RFC 3414 §2.3.
-void agentInit(AgentState* s,
-               const uint8_t* engineId, size_t engineIdLen,
-               uint32_t boots, uint32_t nowMs, uint32_t maxMessageSize);
+// The engine ID is the USM identity anchor (discovery, localized keys), so
+// oversized IDs are rejected, not clipped: returns 0 on success, -1 when the
+// engine ID is NULL or longer than the 32-octet cap (the state is left
+// zeroed and unusable — callers must check the return value).
+int agentInit(AgentState* s,
+              const uint8_t* engineId, size_t engineIdLen,
+              uint32_t boots, uint32_t nowMs, uint32_t maxMessageSize);
 
 // Load the persisted boot counter, increment it for this boot (RFC 3414
 // §2.3), clamp it to the protocol maximum, and always write it back. A
@@ -115,7 +119,9 @@ AgentUser* agentFindUser(AgentState* s, const char* name);
 // as `user`. `pduTag` = BER_TAG_TRAP_V2 (fire-and-forget) or
 // BER_TAG_INFORM_REQ (acknowledged). The engine clock is refreshed from
 // `nowMs`; `uptimeTicks` is the agent's sysUpTime in hundredths of seconds.
-// Returns 0 and sets *outLen, or negative on error.
+// Returns 0 and sets *outLen, or negative on error — including when the
+// built datagram exceeds the agent's own msgMaxSize (fail, don't transmit;
+// the RFC 3412 msgMaxSize limit applies to outbound messages too).
 int agentBuildNotification(AgentState* s, const AgentUser* user,
                            uint8_t pduTag, uint32_t msgId, uint32_t reqId,
                            const uint32_t* trapOid, size_t trapOidLen,

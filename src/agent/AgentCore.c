@@ -41,11 +41,14 @@ static BerVarbind  s_outVbs[AGENT_MAX_VBS];
 
 // --- init / users -----------------------------------------------------------
 
-void agentInit(AgentState* s,
-               const uint8_t* engineId, size_t engineIdLen,
-               uint32_t boots, uint32_t nowMs, uint32_t maxMessageSize) {
+int agentInit(AgentState* s,
+              const uint8_t* engineId, size_t engineIdLen,
+              uint32_t boots, uint32_t nowMs, uint32_t maxMessageSize) {
   memset(s, 0, sizeof *s);
-  if (engineIdLen > sizeof s->engineId) engineIdLen = sizeof s->engineId;
+  // Fail-don't-clamp (issue #62): a silently clipped engine ID runs under a
+  // different identity than the one the caller and the manager configured,
+  // breaking discovery and localized keys in ways that are hard to diagnose.
+  if (engineId == NULL || engineIdLen > sizeof s->engineId) return -1;
   memcpy(s->engineId, engineId, engineIdLen);
   s->engineIdLen = engineIdLen;
   s->clock.boots = boots;
@@ -55,6 +58,7 @@ void agentInit(AgentState* s,
   // RFC 3826: salt unique per encrypted message; the boot/time seed keeps
   // uniqueness across reboots.
   s->saltCounter = ((uint64_t)boots << 32) | (uint64_t)(nowMs / 1000);
+  return 0;
 }
 
 bool agentNextBoots(const AgentStore* store, uint32_t* boots) {
@@ -582,12 +586,31 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
   // privacy: decrypt the scopedPDU (RFC 3826 §3.1.4)
   size_t plainLen;
   if (wantPriv) {
-    if (sp.salt == NULL || sdl == 0 || sdl > sizeof s_plain)
+    if (sp.salt == NULL || sdl == 0 || sdl > sizeof s_plain) {
+      // RFC 3414 §3.2.7: undecryptable ciphertext -> decryptionError
+      s->stats[5]++;
+      if (!reportable) return AGENT_NO_RESPONSE;
+      size_t n = 0;
+      if (buildReport(s, msgId, reqId, 5, s->stats[5], out, cap, &n) == 0) {
+        *outLen = n;
+        return AGENT_RESPONSE;
+      }
       return AGENT_ERR_DROP;
+    }
     uint8_t iv[SNMPV3_AES_IV];
     usmAesMakeIv(iv, sp.boots, sp.time, sp.salt);
-    if (usmAesCfbDecrypt(user->privKey, iv, in + sdo, s_plain, sdl) < 0)
+    if (usmAesCfbDecrypt(user->privKey, iv, in + sdo, s_plain, sdl) < 0) {
+      // Decrypt primitive failure (crypto backend error): count and report
+      // like the sibling security-gate failures instead of silently dropping.
+      s->stats[5]++;
+      if (!reportable) return AGENT_NO_RESPONSE;
+      size_t n = 0;
+      if (buildReport(s, msgId, reqId, 5, s->stats[5], out, cap, &n) == 0) {
+        *outLen = n;
+        return AGENT_RESPONSE;
+      }
       return AGENT_ERR_DROP;
+    }
     plainLen = sdl;
   } else {
     if (sdl < 2 || sdl > sizeof s_plain) return AGENT_ERR_DROP;
@@ -906,8 +929,14 @@ int agentBuildNotification(AgentState* s, const AgentUser* user,
   // Traps are fire-and-forget (reportable=0); informs expect a Response
   // (reportable=1) so the manager can Report on error (RFC 3412 §7.1).
   uint8_t flags = (pduTag == BER_TAG_INFORM_REQ) ? 0x07 : 0x03;
-  return assembleMessage(s, user, msgId, flags, s_pdu, (size_t)r,
-                         out, cap, outLen);
+  if (assembleMessage(s, user, msgId, flags, s_pdu, (size_t)r,
+                      out, cap, outLen) < 0)
+    return -1;
+  // Never emit a notification exceeding our own msgMaxSize (issue #60):
+  // receivers enforcing RFC 3412 msgMaxSize would silently discard it, and
+  // the inbound path drops datagrams larger than AGENT_MAX_MSG as well.
+  if (*outLen == 0 || *outLen > s->maxMessageSize) return -1;
+  return 0;
 }
 
 int agentInformStart(AgentInform* inf, const uint8_t* msg, size_t msgLen,
