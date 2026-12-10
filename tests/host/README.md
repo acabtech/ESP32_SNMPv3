@@ -1,7 +1,8 @@
 # tests/host — host-side unit tests (no hardware, no Arduino SDK)
 
 Green since **M1** (2026-09-29); extended through **M3** (2026-10-22).
-As of **v0.1.6** the suite runs **2,927 checks, 0 failures** on a bare
+As of **v0.1.6 + unreleased fixes** the suite runs **2,951 checks, 0
+failures** on a bare
 machine with a C compiler only: `./run_host_tests.sh`. Section counts are
 additive (they print the checks added per section).
 

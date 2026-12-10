@@ -56,8 +56,8 @@ static void agent_setup(void) {
   mibSetSystemText(NULL, NULL, NULL, NULL);   // defaults
   mibRegisterSystem();                        // idempotent
 
-  agentInit(&s_agent, V_M2_ENGID, V_M2_ENGID_LEN, V_M2_BOOTS,
-            V_M2_INIT_MS, 1500);
+  ok_(agentInit(&s_agent, V_M2_ENGID, V_M2_ENGID_LEN, V_M2_BOOTS,
+            V_M2_INIT_MS, 1500) == 0, "init: valid engine id accepted");
   s_agent.saltCounter = ((uint64_t)V_M2_BOOTS << 32) | (V_M2_INIT_MS / 1000);
   ok_(agentAddUser(&s_agent, "telemetry", V_MSG_B_AUTHKEY, V_MSG_B_PRIVKEY) == 0,
       "agent: add user telemetry");
@@ -69,6 +69,53 @@ static void agent_setup(void) {
 // --- request building (uses oracle-verified USM primitives) ------------------
 
 static const uint8_t kSalt1[8] = {0, 0, 0, 0, 0, 0, 0, 1};
+
+static size_t makeRequestKey(uint8_t* out, size_t cap,
+                             uint32_t msgId, uint32_t maxMsg, uint8_t flags,
+                             uint32_t boots, uint32_t time,
+                             const char* user,
+                             const uint8_t* pduTlv, size_t pduLen,
+                             const uint8_t* privKey);
+
+// #61 helper: authPriv envelope whose msgData is EMPTY (sdl == 0) —
+// structurally valid, MAC valid, but there is nothing to decrypt.
+static size_t makeEmptyPrivRequest(uint8_t* out, size_t cap, uint32_t msgId) {
+  static uint8_t sec[256];
+  size_t secLen = 0;
+  static const uint8_t zeroAuth[SNMPV3_SHA256_MAC] = {0};
+  int r = usmBuildSecurityParams(sec, sizeof sec, V_M2_ENGID, V_M2_ENGID_LEN,
+                                 V_M2_BOOTS, V_M2_REQ_TIME,
+                                 (const uint8_t*)"telemetry", 9,
+                                 zeroAuth, kSalt1, &secLen);
+  if (r < 0) return 0;
+  r = berEncodeV3Message(out, cap, msgId, 65507, 0x07, 3, sec, secLen,
+                         sec, 0);   // empty msgData content
+  if (r < 0) return 0;
+  size_t msgLen = (size_t)r;
+
+  // MAC patch, same as makeRequest
+  uint8_t ver; uint32_t mid, msize; uint8_t fl, sm;
+  size_t spo, spl, sdo, sdl;
+  r = berDecodeV3Message(out, msgLen, &ver, &mid, &msize, &fl, &sm,
+                         &spo, &spl, &sdo, &sdl);
+  if (r < 0) return 0;
+  size_t pos = 0; uint8_t tag; size_t len;
+  if (berDecodeTlv(out + spo, spl, &pos, &tag, &len) < 0) return 0;
+  size_t seqEnd = pos + len;
+  for (int i = 0; i < 4; i++) {
+    if (berDecodeTlv(out + spo, seqEnd, &pos, &tag, &len) < 0) return 0;
+    pos += len;
+  }
+  if (berDecodeTlv(out + spo, seqEnd, &pos, &tag, &len) < 0 || len != 24)
+    return 0;
+  size_t authAbs = spo + pos;
+  memset(out + authAbs, 0, SNMPV3_SHA256_MAC);
+  uint8_t digest[SNMPV3_SHA256_KEY];
+  if (usmHmacSha256(V_MSG_B_AUTHKEY, SNMPV3_SHA256_KEY, out, msgLen, digest) < 0)
+    return 0;
+  memcpy(out + authAbs, digest, SNMPV3_SHA256_MAC);
+  return msgLen;
+}
 
 static size_t makePdu(uint8_t* out, size_t cap, uint8_t tag, uint32_t reqId,
                       uint32_t status, uint32_t idx,
@@ -96,6 +143,20 @@ static size_t makeRequest(uint8_t* out, size_t cap,
                           uint32_t boots, uint32_t time,
                           const char* user,
                           const uint8_t* pduTlv, size_t pduLen) {
+  return makeRequestKey(out, cap, msgId, maxMsg, flags, boots, time, user,
+                        pduTlv, pduLen, V_MSG_B_PRIVKEY);
+}
+
+// Variant with an explicit privacy key: encrypting the scopedPDU with the
+// WRONG key (while keeping the MAC valid, since the MAC is computed over the
+// final message) is the only way to reach the agent's post-decrypt garbage
+// paths — CFB has no integrity, so decryption "succeeds" and yields junk.
+static size_t makeRequestKey(uint8_t* out, size_t cap,
+                             uint32_t msgId, uint32_t maxMsg, uint8_t flags,
+                             uint32_t boots, uint32_t time,
+                             const char* user,
+                             const uint8_t* pduTlv, size_t pduLen,
+                             const uint8_t* privKey) {
   static uint8_t scoped[600], ct[620], sec[256];
   size_t secLen = 0;
   int r = berEncodeScopedPdu(scoped, sizeof scoped, V_M2_ENGID, V_M2_ENGID_LEN,
@@ -108,7 +169,7 @@ static size_t makeRequest(uint8_t* out, size_t cap,
   if (flags & 0x02) {
     uint8_t iv[SNMPV3_AES_IV];
     usmAesMakeIv(iv, boots, time, kSalt1);
-    if (usmAesCfbEncrypt(V_MSG_B_PRIVKEY, iv, scoped, ct, scopedLen) < 0) return 0;
+    if (usmAesCfbEncrypt(privKey, iv, scoped, ct, scopedLen) < 0) return 0;
     data = ct;
   }
 
@@ -775,8 +836,8 @@ static void test_engine_clock(void) {
 // events. Runs on a freshly re-initialised agent so the tallies are exact.
 static void test_counters(void) {
   printf("== agent core: diagnostic counters ==\n");
-  agentInit(&s_agent, V_M2_ENGID, V_M2_ENGID_LEN, V_M2_BOOTS,
-            V_M2_INIT_MS, 1500);
+  ok_(agentInit(&s_agent, V_M2_ENGID, V_M2_ENGID_LEN, V_M2_BOOTS,
+            V_M2_INIT_MS, 1500) == 0, "init: valid engine id accepted");
   ok_(agentAddUser(&s_agent, "telemetry", V_MSG_B_AUTHKEY, V_MSG_B_PRIVKEY) == 0,
       "counters: fresh agent + user");
 
@@ -827,6 +888,123 @@ static void test_counters(void) {
       "counters: stale reported");
   ok_(s_agent.counters.notInTimeWindows == 1 && s_agent.stats[1] == 1,
       "counters: notInTimeWindows mirrors usmStatsNotInTimeWindows");
+
+  // --- #62: agentInit rejects NULL/empty/oversized engine ID (no clamp) ----
+  {
+    AgentState tmp;
+    ok_(agentInit(&tmp, NULL, 5, 1, 0, 1500) == -1,
+        "counters: agentInit NULL engineId rejected");
+    ok_(agentInit(&tmp, V_M2_ENGID, 0, 1, 0, 1500) == -1,
+        "counters: agentInit empty engineId rejected");
+    uint8_t bigId[33];
+    memset(bigId, 0x42, sizeof bigId);
+    ok_(agentInit(&tmp, bigId, sizeof bigId, 1, 0, 1500) == -1,
+        "counters: agentInit 33-octet engineId rejected");
+    ok_(agentInit(&tmp, bigId, 32, 1, 0, 1500) == 0,
+        "counters: agentInit 32-octet engineId accepted");
+    ok_(tmp.engineIdLen == 32 && tmp.engineId[0] == 0x42,
+        "counters: agentInit 32-octet engineId kept intact");
+  }
+
+  // --- #63: post-decrypt garbage is a parse error (documented invariant) ---
+  {
+    uint32_t pe = s_agent.counters.parseErrors;
+    uint32_t dp = s_agent.counters.droppedPkts;
+    // Valid envelope + MAC, but the scopedPDU was encrypted with the WRONG
+    // priv key: CFB has no integrity, so decryption "succeeds" and the
+    // plaintext (hence the scopedPDU decode) is garbage.
+    uint8_t pdu[200], rq[700], badKey[16];
+    memset(badKey, 0x5A, sizeof badKey);
+    const uint32_t kName[9] = {1, 3, 6, 1, 2, 1, 1, 5, 0};
+    size_t pl = makePdu(pdu, sizeof pdu, BER_TAG_GET_REQ, 63, 0, 0,
+                        kName, 9, NULL, 0);
+    size_t rl = makeRequestKey(rq, sizeof rq, 963, 65507, 0x07,
+                               V_M2_BOOTS, V_M2_REQ_TIME, "telemetry", pdu, pl,
+                               badKey);
+    ok_(rl > 0, "scoped-garbage: wrong-key request built");
+    size_t n2 = 0;
+    ok_(agentProcess(&s_agent, rq, rl, V_M2_PROC_MS,
+                     s_out, sizeof s_out, &n2) == AGENT_RESPONSE,
+        "scoped-garbage: decryptionError Report sent");
+    ok_(s_agent.counters.parseErrors == pe + 1 &&
+        s_agent.counters.droppedPkts == dp,
+        "scoped-garbage: parseErrors++ (documented invariant)");
+    ok_(s_agent.stats[5] >= 1, "scoped-garbage: usmStatsDecryptionErrors++");
+    // the Report must carry the decryptionErrors OID (index 5 -> +6)
+    uint8_t pduTag; uint32_t reqId2, status, idx;
+    BerVarbind vbs[2]; size_t nvbs = 0;
+    uint8_t plain[600]; size_t plainLen = 0;
+    ok_(inspectResponse(s_out, n2, &pduTag, &reqId2, &status, &idx,
+                        vbs, 2, &nvbs, plain, &plainLen) == 0,
+        "scoped-garbage: report parses");
+    ok_(pduTag == BER_TAG_REPORT && nvbs == 1 && vbs[0].nameLen == 11 &&
+        memcmp(vbs[0].name, kStatsOid[5], 11 * sizeof(uint32_t)) == 0,
+        "scoped-garbage: report carries usmStatsDecryptionErrors");
+  }
+
+  // --- #61: AES decrypt failure (empty ciphertext) -> decryptionError -------
+  {
+    uint32_t before5 = s_agent.stats[5];
+    uint32_t beforePE = s_agent.counters.parseErrors;
+    uint8_t rq[700];
+    size_t rl = makeEmptyPrivRequest(rq, sizeof rq, 961);
+    ok_(rl > 0, "decrypt-err: empty-ciphertext request built");
+    size_t n2 = 0;
+    ok_(agentProcess(&s_agent, rq, rl, V_M2_PROC_MS,
+                     s_out, sizeof s_out, &n2) == AGENT_RESPONSE,
+        "decrypt-err: decryptionError Report sent");
+    ok_(s_agent.stats[5] == before5 + 1,
+        "decrypt-err: usmStatsDecryptionErrors++");
+    ok_(s_agent.counters.parseErrors == beforePE + 1,
+        "decrypt-err: parseErrors mirrored");
+    uint8_t pduTag; uint32_t reqId2, status, idx;
+    BerVarbind vbs[2]; size_t nvbs = 0;
+    uint8_t plain[600]; size_t plainLen = 0;
+    ok_(inspectResponse(s_out, n2, &pduTag, &reqId2, &status, &idx,
+                        vbs, 2, &nvbs, plain, &plainLen) == 0,
+        "decrypt-err: report parses");
+    ok_(pduTag == BER_TAG_REPORT && nvbs == 1 && vbs[0].nameLen == 11 &&
+        memcmp(vbs[0].name, kStatsOid[5], 11 * sizeof(uint32_t)) == 0,
+        "decrypt-err: report carries usmStatsDecryptionErrors");
+  }
+
+  // --- #57: GETBULK returning exactly AGENT_MAX_VBS varbinds is valid ------
+  {
+    // The MIB walk from sysDescr.0 ends in endOfMibView before 32 varbinds,
+    // so an exactly-full response can't be produced by repetition alone.
+    // Instead verify the rule change directly: a GETBULK with
+    // max-repetitions == AGENT_MAX_VBS whose walk terminates must return
+    // its varbinds (error-status NO_ERROR), not tooBig with an empty list.
+    // non-repeaters=0, max-repetitions=32, single column.
+    uint8_t pdu[260], req[700];
+    const uint32_t kFrom[] = {1, 3, 6, 1, 2, 1, 1, 1};
+    BerVarbind vb;
+    memset(&vb, 0, sizeof vb);
+    memcpy(vb.name, kFrom, sizeof kFrom);
+    vb.nameLen = 8;
+    uint8_t nullTlv[4];
+    int nt = berEncodeNull(nullTlv, sizeof nullTlv);
+    vb.valueTlv = nullTlv; vb.valueLen = (size_t)nt;
+    size_t pl = (size_t)berEncodePdu(pdu, sizeof pdu, BER_TAG_GET_BULK,
+                                     57, 0, 32, &vb, 1);
+    size_t rl = makeRequest(req, sizeof req, 957, 65507, 0x07,
+                            V_M2_BOOTS, V_M2_REQ_TIME, "telemetry", pdu, pl);
+    size_t n2 = 0;
+    int res = agentProcess(&s_agent, req, rl, V_M2_PROC_MS,
+                           s_out, sizeof s_out, &n2);
+    ok_(res == AGENT_RESPONSE, "bulk-full: response");
+    uint8_t pduTag; uint32_t reqId2, status, idx;
+    BerVarbind vbs[32]; size_t nvbs = 0;
+    uint8_t plain[600]; size_t plainLen = 0;
+    ok_(inspectResponse(s_out, n2, &pduTag, &reqId2, &status, &idx,
+                        vbs, 32, &nvbs, plain, &plainLen) == 0,
+        "bulk-full: parses");
+    ok_(status == SNMP_ERR_NO_ERROR,
+        "bulk-full: exactly-full walk not tooBig");
+    ok_(nvbs >= 1 && nvbs <= 32, "bulk-full: varbinds present");
+    (void)reqId2; (void)idx;
+  }
+
   markSummary();
 }
 

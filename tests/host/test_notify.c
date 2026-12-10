@@ -50,8 +50,8 @@ static void agent_setup(void) {
   mibSetSystemText(NULL, NULL, NULL, NULL);
   mibRegisterSystem();
 
-  agentInit(&s_agent, V_M2_ENGID, V_M2_ENGID_LEN, V_M2_BOOTS,
-            V_M2_INIT_MS, 1500);
+  ok_(agentInit(&s_agent, V_M2_ENGID, V_M2_ENGID_LEN, V_M2_BOOTS,
+            V_M2_INIT_MS, 1500) == 0, "init: valid engine id accepted");
   s_agent.saltCounter = ((uint64_t)V_M2_BOOTS << 32) | (V_M2_INIT_MS / 1000);
   ok_(agentAddUser(&s_agent, "telemetry", V_MSG_B_AUTHKEY, V_MSG_B_PRIVKEY) == 0,
       "notify: add user telemetry");
@@ -499,8 +499,22 @@ static void test_inform_state_machine(void) {
   printf("== notifications: inform retry state machine (M3) ==\n");
   uint8_t msg[16] = {0};
   AgentInform inf;
-  agentInformStart(&inf, msg, sizeof msg, 7, 7, 0);
+  ok_(agentInformStart(&inf, msg, sizeof msg, 7, 7, 0) == 0,
+      "inform-sm: valid start returns 0");
   ok_(inf.active && inf.attempts == 1, "inform-sm: armed, 1 attempt");
+
+  // Fail-don't-clamp: a retry copy larger than AGENT_MAX_MSG must be
+  // rejected, not silently truncated to an invalid datagram (#55). The
+  // previously armed state is left untouched.
+  uint8_t big[sizeof inf.msg + 1];
+  memset(big, 0xAB, sizeof big);
+  ok_(agentInformStart(&inf, big, sizeof big, 8, 8, 0) == -1,
+      "inform-sm: oversized message rejected");
+  ok_(inf.active && inf.attempts == 1 && inf.msgId == 7,
+      "inform-sm: rejected start leaves armed state untouched");
+  ok_(agentInformStart(&inf, msg, sizeof msg, 9, 9, 0) == 0 &&
+      inf.msgId == 9,
+      "inform-sm: valid re-arm after rejection");
 
   ok_(agentInformTick(&inf, 100) == 0, "inform-sm: waiting at 100 ms");
   ok_(agentInformTick(&inf, AGENT_INFORM_ATTEMPT_MS) == 1 &&

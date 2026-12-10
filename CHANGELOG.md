@@ -2,6 +2,56 @@
 
 All notable changes to ESP32-SNMPv3-Agent. Format: Keep a Changelog 1.1.
 
+## [Unreleased]
+
+Robustness pass closing 7 tracker issues (#55, #56, #57, #60, #61, #62,
+#63). Fixes only; one C-core API signature tightened (agentInit).
+
+### Fixed
+- **`agentInit` now validates instead of clipping (#62).** Returns `int`
+  (0 ok / -1 on NULL or empty engine ID, or engineIdLen > 32) and fails
+  rather than silently clipping — a clipped engine ID would be a *different*
+  security identity (discovery, localized keys, RFC 3414 §2.3) than the one
+  the caller provided. The Arduino wrapper's `begin()` already validated and
+  now also checks the return. **C-core users**: `agentInit` changed from
+  `void` to `int`; callers that ignore the return are unaffected.
+- **`agentInformStart` rejects oversized messages (#55).** Returned error
+  (`-1`) instead of silently truncating the retry copy to `AGENT_MAX_MSG` —
+  a truncated copy would be an invalid (BER/MAC-broken) datagram
+  retransmitted on every retry. `startInform` in the Arduino layer checks
+  the built length up front and propagates the failure.
+- **AES decrypt failures are counted and reported (#61).** Malformed
+  privParams or an undecryptable message now increments
+  `usmStatsDecryptionErrors` (+ the `parseErrors` diagnostic mirror) and,
+  for reportable messages, sends the RFC 3414 §3.2.7 decryptionError Report
+  — matching the sibling auth-failure and timeliness gates.
+- **Malformed scopedPDU counts as a parse error (#63).** The scopedPDU
+  decode failure path increments `parseErrors` (the `droppedPkts` outcome
+  is handled by the `agentProcess` wrapper), honouring the documented
+  invariant that a malformed datagram shows up in both. Covered in practice
+  by the post-decrypt-garbage path (`decodeIncomingPdu`), which subsumes it.
+- **`sendTrap` rejects datagrams over the agent's msgMaxSize (#60).** A
+  built notification larger than `AGENT_MAX_MSG` returns `false` instead of
+  transmitting a datagram the agent itself would drop; fire-and-forget
+  traps previously gave receivers no recourse.
+- **Oversized datagrams are drained in the inform receive loops (#56).**
+  Both `pumpInform()` and the blocking `sendInform()` consume (and discard)
+  datagrams larger than the receive buffer, so an oversized packet queued
+  on the notification socket can no longer stall the retry state machine
+  until timeout — a valid manager Response behind it is processed.
+- **Exactly-full GETBULK responses are accepted (#57).** RFC 3416 §4.2.3
+  requires `tooBig` only when the response *would exceed* the limit; the
+  previous `nvbOut == AGENT_MAX_VBS` check returned tooBig with an empty
+  varbind list for a response that fills the array exactly.
+
+### Tests
+Host suite grew from 2,927 to 2,951 checks (agentInit rejection matrix,
+wrong-priv-key decrypt garbage, empty-ciphertext decryptionError Report,
+exactly-full GETBULK, oversized `agentInformStart` rejection). A new
+`makeRequestKey` helper encrypts the scopedPDU with an arbitrary key — the
+only way to reach the post-decrypt garbage paths with a valid MAC, since
+the MAC covers the whole message.
+
 ## [0.1.6] — 2026-12-07
 
 Feature release on top of 0.1.5: non-blocking informs, per-user

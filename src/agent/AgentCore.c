@@ -40,11 +40,13 @@ static BerVarbind  s_outVbs[AGENT_MAX_VBS];
 
 // --- init / users -----------------------------------------------------------
 
-void agentInit(AgentState* s,
-               const uint8_t* engineId, size_t engineIdLen,
-               uint32_t boots, uint32_t nowMs, uint32_t maxMessageSize) {
+int agentInit(AgentState* s,
+              const uint8_t* engineId, size_t engineIdLen,
+              uint32_t boots, uint32_t nowMs, uint32_t maxMessageSize) {
+  if (s == NULL || engineId == NULL || engineIdLen == 0 ||
+      engineIdLen > sizeof s->engineId)
+    return -1;  // fail, don't clamp (see AgentCore.h)
   memset(s, 0, sizeof *s);
-  if (engineIdLen > sizeof s->engineId) engineIdLen = sizeof s->engineId;
   memcpy(s->engineId, engineId, engineIdLen);
   s->engineIdLen = engineIdLen;
   s->clock.boots = boots;
@@ -54,6 +56,7 @@ void agentInit(AgentState* s,
   // RFC 3826: salt unique per encrypted message; the boot/time seed keeps
   // uniqueness across reboots.
   s->saltCounter = ((uint64_t)boots << 32) | (uint64_t)(nowMs / 1000);
+  return 0;
 }
 
 bool agentNextBoots(const AgentStore* store, uint32_t* boots) {
@@ -587,12 +590,35 @@ static int agentProcessImpl(AgentState* s, const uint8_t* in0, size_t inLen,
   // privacy: decrypt the scopedPDU (RFC 3826 §3.1.4)
   size_t plainLen;
   if (wantPriv) {
-    if (sp.salt == NULL || sdl == 0 || sdl > sizeof s_plain)
+    if (sp.salt == NULL || sdl == 0 || sdl > sizeof s_plain) {
+      // Malformed privacy parameters: same usmStats treatment as an actual
+      // decrypt failure below (RFC 3414 §3.2.7 decryptionError).
+      s->stats[5]++;
+      s->counters.parseErrors++;
+      if (!reportable) return AGENT_ERR_DROP;
+      size_t n = 0;
+      if (buildReport(s, msgId, reqId, 5, s->stats[5], out, cap, &n) == 0) {
+        *outLen = n;
+        return AGENT_RESPONSE;
+      }
       return AGENT_ERR_DROP;
+    }
     uint8_t iv[SNMPV3_AES_IV];
     usmAesMakeIv(iv, sp.boots, sp.time, sp.salt);
-    if (usmAesCfbDecrypt(user->privKey, iv, in + sdo, s_plain, sdl) < 0)
+    if (usmAesCfbDecrypt(user->privKey, iv, in + sdo, s_plain, sdl) < 0) {
+      // Decrypt failure (wrong priv key / corrupted salt / bad length):
+      // RFC 3414 §3.2.7 decryptionError — count it and report it, like the
+      // auth-failure gate and the post-decrypt garbage site below.
+      s->stats[5]++;
+      s->counters.parseErrors++;
+      if (!reportable) return AGENT_ERR_DROP;
+      size_t n = 0;
+      if (buildReport(s, msgId, reqId, 5, s->stats[5], out, cap, &n) == 0) {
+        *outLen = n;
+        return AGENT_RESPONSE;
+      }
       return AGENT_ERR_DROP;
+    }
     plainLen = sdl;
   } else {
     if (sdl < 2 || sdl > sizeof s_plain) return AGENT_ERR_DROP;
@@ -624,8 +650,12 @@ static int agentProcessImpl(AgentState* s, const uint8_t* in0, size_t inLen,
   {
     size_t pos = 0, ceo, cel, cno, cnl, po, pl;
     if (berDecodeScopedPdu(s_plain, plainLen, &pos, &ceo, &cel, &cno, &cnl,
-                           &po, &pl) < 0)
+                           &po, &pl) < 0) {
+      // Malformed scopedPDU: same counter treatment as the PDU-parse site
+      // above (droppedPkts is handled by the agentProcess wrapper).
+      s->counters.parseErrors++;
       return AGENT_ERR_DROP;
+    }
     if (cel != 0 && (cel != s->engineIdLen ||
                      memcmp(s_plain + ceo, s->engineId, cel) != 0))
       return AGENT_ERR_DROP;
@@ -692,9 +722,9 @@ static int agentProcessImpl(AgentState* s, const uint8_t* in0, size_t inLen,
         }
       }
     }
-    // RFC 3416 §4.2.3: tooBig if response would exceed varbind capacity.
-    if (nvbOut == AGENT_MAX_VBS && errStatus == SNMP_ERR_NO_ERROR)
-      errStatus = SNMP_ERR_TOO_BIG;
+    // RFC 3416 §4.2.3: tooBig only when the response *would exceed* the
+    // limit. The appends above are guarded by `nvbOut < AGENT_MAX_VBS`, so
+    // an exactly-full varbind list is a valid response, not an error.
   } else if (pduTag == BER_TAG_SET_REQ) {
     // Atomic SET (RFC 3416 §4.2.5): decode/validate all varbinds, snapshot
     // current values, then apply in order. On any failure restore the prefix
@@ -938,10 +968,12 @@ int agentBuildNotification(AgentState* s, const AgentUser* user,
   return r;
 }
 
-void agentInformStart(AgentInform* inf, const uint8_t* msg, size_t msgLen,
-                      uint32_t msgId, uint32_t reqId, uint32_t nowMs) {
+int agentInformStart(AgentInform* inf, const uint8_t* msg, size_t msgLen,
+                     uint32_t msgId, uint32_t reqId, uint32_t nowMs) {
+  if (inf == NULL || msg == NULL || msgLen == 0 ||
+      msgLen > sizeof inf->msg)
+    return -1;  // fail, don't clamp (see AgentCore.h)
   memset(inf, 0, sizeof *inf);
-  if (msgLen > sizeof inf->msg) msgLen = sizeof inf->msg;
   memcpy(inf->msg, msg, msgLen);
   inf->msgLen = msgLen;
   inf->msgId = msgId;
@@ -950,6 +982,7 @@ void agentInformStart(AgentInform* inf, const uint8_t* msg, size_t msgLen,
   inf->sentMs = nowMs;
   inf->attempts = 1;
   inf->active = true;
+  return 0;
 }
 
 int agentInformTick(AgentInform* inf, uint32_t nowMs) {

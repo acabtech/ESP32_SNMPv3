@@ -85,7 +85,11 @@ typedef struct {
 
 // One-time init. `nowMs` seeds the engine-time anchor; boots must already be
 // incremented by the caller (from the store) per RFC 3414 §2.3.
-void agentInit(AgentState* s,
+// Returns 0 on success, -1 on NULL/empty engine ID or engineIdLen >
+// sizeof s->engineId (32). Fail-don't-clamp policy: a silently clipped
+// engine ID would be a different security identity (discovery, localized
+// keys, RFC 3414 §2.3) than the one the caller provided.
+int agentInit(AgentState* s,
                const uint8_t* engineId, size_t engineIdLen,
                uint32_t boots, uint32_t nowMs, uint32_t maxMessageSize);
 
@@ -158,7 +162,11 @@ typedef struct {
 } AgentInform;
 
 // Arm the state machine with a built message (attempts = 1, sent now).
-void agentInformStart(AgentInform* inf, const uint8_t* msg, size_t msgLen,
+// Returns 0 on success, -1 on NULL args or msgLen > sizeof inf->msg
+// (AGENT_MAX_MSG). Fail-don't-clamp policy: a silently truncated retry copy
+// would be an invalid (BER/MAC-broken) datagram retransmitted on every
+// retry while the first send was valid.
+int agentInformStart(AgentInform* inf, const uint8_t* msg, size_t msgLen,
                       uint32_t msgId, uint32_t reqId, uint32_t nowMs);
 
 // Drive retries. Returns 1 = (re)send inf->msg now, 0 = keep waiting,

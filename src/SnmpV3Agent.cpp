@@ -133,7 +133,9 @@ bool SnmpV3Agent::begin(uint16_t agentPort) {
   }
   s_storeOk = true;
 
-  agentInit(&s_state, engineId, engineIdLen, boots, millis(), AGENT_MAX_MSG);
+  if (agentInit(&s_state, engineId, engineIdLen, boots, millis(),
+                AGENT_MAX_MSG) != 0)
+    return false;
   s_upStartMs = millis();
 
   MibSystemHooks hooks;
@@ -347,8 +349,11 @@ static bool startInform(const char* username, const char* oid,
   size_t msgLen = buildNotification(oid, instance, value, user,
                                     BER_TAG_INFORM_REQ, msgId, msgId,
                                     msg, sizeof msg);
-  if (msgLen == 0) return false;
-  agentInformStart(&s_inform, msg, msgLen, msgId, msgId, millis());
+  // AgentCore.h: msg must fit the retry buffer (AGENT_MAX_MSG) exactly —
+  // a truncated retry copy would be an invalid datagram (#55).
+  if (msgLen == 0 || msgLen > AGENT_MAX_MSG) return false;
+  if (agentInformStart(&s_inform, msg, msgLen, msgId, msgId, millis()) != 0)
+    return false;
   s_informUser = user;
   s_informLifecycle = 1;                  // in flight
   s_informPump = pumpInform;              // arm the loop() pump
@@ -380,6 +385,12 @@ static void pumpInform() {
       informFinish(true);
       return;
     }
+    s_trapUdp.clear();
+  } else if (rn > 0) {
+    // Oversized datagram: never an ack (agentInformAck rejects lengths >
+    // AGENT_MAX_MSG anyway), but it must be consumed — an unconsumed packet
+    // stays queued and parsePacket() keeps returning it, stalling the state
+    // machine until the retry budget runs out (#56).
     s_trapUdp.clear();
   }
   int t = agentInformTick(&s_inform, millis());
@@ -467,7 +478,10 @@ bool SnmpV3Agent::sendTrap(const char* username, const char* oid,
   size_t msgLen = buildNotification(oid, instance, value, user,
                                     BER_TAG_TRAP_V2, msgId, msgId,
                                     msg, sizeof msg);
-  if (msgLen == 0) return false;
+  // Reject rather than transmit a datagram that exceeds the agent's own
+  // declared msgMaxSize (AGENT_MAX_MSG): receivers enforcing it would drop
+  // it silently and fire-and-forget traps give the caller no signal (#60).
+  if (msgLen == 0 || msgLen > AGENT_MAX_MSG) return false;
   s_trapUdp.beginPacket(s_trapIp, s_trapPort);
   s_trapUdp.write(msg, msgLen);
   return s_trapUdp.endPacket() == 1;   // fire-and-forget
@@ -548,6 +562,10 @@ bool SnmpV3Agent::sendInform(const char* username, const char* oid,
         informFinish(true);
         return true;
       }
+      s_trapUdp.clear();
+    } else if (rn > 0) {
+      // Oversized datagram: consume and discard (see pumpInform, #56) so it
+      // doesn't stay queued ahead of a valid manager Response.
       s_trapUdp.clear();
     }
     int t = agentInformTick(&s_inform, millis());
