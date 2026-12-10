@@ -363,6 +363,51 @@ static void test_inform_oversize_rejected(void) {
   ok_(inf.msgLen == 0, "inform-oversize: no partial datagram stored");
 }
 
+// Issue 60: a notification whose built datagram would exceed the agent's own
+// msgMaxSize must be rejected (fail, don't transmit).
+static void test_notification_oversize_rejected(void) {
+  printf("== notify: notification msgMaxSize reject (issue 60) ==\n");
+
+  // Sanity: a normal notification builds under a full-size buffer.
+  uint8_t msg[AGENT_MAX_MSG + 64];
+  size_t msgLen = 0;
+  ok_(agentBuildNotification(&s_agent, &s_agent.users[0], BER_TAG_TRAP_V2,
+                             0x11223355u, 0x11223355u,
+                             kSysNameOid, 9, 123456, V_M2_PROC_MS,
+                             msg, sizeof msg, &msgLen) == 0 && msgLen > 0,
+      "notify-oversize: normal trap builds");
+  ok_(msgLen <= s_agent.maxMessageSize,
+      "notify-oversize: normal trap within msgMaxSize");
+
+  // A tiny cap (50 B) is far below any v3 authPriv message: the builder must
+  // fail rather than return a truncated message.
+  uint8_t tiny[50];
+  size_t tinyLen = 0;
+  ok_(agentBuildNotification(&s_agent, &s_agent.users[0], BER_TAG_TRAP_V2,
+                             0x11223356u, 0x11223356u,
+                             kSysNameOid, 9, 123456, V_M2_PROC_MS,
+                             tiny, sizeof tiny, &tinyLen) < 0,
+      "notify-oversize: undersized cap rejected");
+
+  // An agent with a small msgMaxSize (100 B): a perfectly well-formed
+  // notification (~140 B) must be rejected instead of handed back for
+  // transmission (issue 60: fail, don't emit oversized datagrams).
+  AgentState small;
+  ok_(agentInit(&small, V_M2_ENGID, V_M2_ENGID_LEN, V_M2_BOOTS,
+                V_M2_INIT_MS, 100) == 0,
+      "notify-oversize: small-budget agent init");
+  ok_(agentAddUser(&small, "telemetry", V_MSG_B_AUTHKEY, V_MSG_B_PRIVKEY) == 0,
+      "notify-oversize: small-budget agent user");
+  size_t smallLen = 0;
+  ok_(agentBuildNotification(&small, &small.users[0], BER_TAG_TRAP_V2,
+                             0x11223357u, 0x11223357u,
+                             kSysNameOid, 9, 123456, V_M2_PROC_MS,
+                             msg, sizeof msg, &smallLen) < 0,
+      "notify-oversize: datagram beyond msgMaxSize rejected");
+
+  printf("  %d checks, %d failures\n", checks, fails);
+}
+
 static void test_inform_ack_timeliness(void) {
   printf("== notify: inform ack timeliness (issue 27) ==\n");
   uint8_t msg[AGENT_MAX_MSG + 64];
@@ -410,6 +455,7 @@ int test_notify(void) {
   test_inform_state_machine();
   test_inform_ack();
   test_inform_oversize_rejected();
+  test_notification_oversize_rejected();
   test_inform_ack_timeliness();
   printf("  %d checks, %d failures\n", checks, fails);
   return fails;

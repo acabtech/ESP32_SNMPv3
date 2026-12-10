@@ -112,7 +112,9 @@ bool SnmpV3Agent::begin(uint16_t agentPort) {
   uint32_t boots = 0;
   s_storeOk = agentNextBoots(s_store, &boots);
 
-  agentInit(&s_state, engineId, engineIdLen, boots, millis(), AGENT_MAX_MSG);
+  if (agentInit(&s_state, engineId, engineIdLen, boots, millis(),
+                AGENT_MAX_MSG) < 0)
+    return false;
   s_upStartMs = millis();
 
   MibSystemHooks hooks;
