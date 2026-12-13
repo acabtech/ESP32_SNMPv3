@@ -40,6 +40,7 @@ int berDecodeLength(const uint8_t* in, size_t max, size_t* pos, size_t* len) {
   if (n == 0 || n > 4) return BER_ERR_LENGTH;      // indefinite form / too long
   if (*pos + (size_t)n > max) return BER_ERR_TRUNCATED;
   if (in[*pos] == 0x00) return BER_ERR_LENGTH;     // non-minimal (leading zero)
+  if (n == 1 && in[*pos] < 0x80) return BER_ERR_LENGTH;  // long form for < 128
   size_t v = 0;
   for (int i = 0; i < n; i++) {
     if (v > (((size_t)1) << (sizeof(size_t) * 8 - 8))) return BER_ERR_OVERFLOW;
@@ -177,6 +178,7 @@ static int subidDecode(const uint8_t* in, size_t max, size_t* pos,
     if (*pos >= max || len >= 5) return BER_ERR_OID;  // > 5 octets = overflow
     uint8_t b = in[(*pos)++];
     len++;
+    if (len == 1 && b == 0x80) return BER_ERR_OID;   // non-minimal (leading 0x80)
     if (val > 0x0FFFFFFFu) return BER_ERR_OVERFLOW;
     val = (val << 7) | (b & 0x7F);
     if (!(b & 0x80)) break;

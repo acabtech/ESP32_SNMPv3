@@ -70,6 +70,18 @@ static void test_length(void) {
   // Keep encode in sync with berDecodeLength's 4-octet, high-bit-clear limit.
   ok_(berEncodeLength(buf, sizeof buf, (size_t)UINT32_MAX) == BER_ERR_OVERFLOW,
       "length: above 2^31-1 rejected");
+  // Long form is only valid for values >= 128; the encoder never emits it
+  // otherwise (#71)
+  {
+    uint8_t bad1[] = {0x81, 0x01};   // long form for 1
+    uint8_t bad2[] = {0x81, 0x7f};   // long form for 127
+    size_t pos = 0, len = 0;
+    ok_(berDecodeLength(bad1, sizeof bad1, &pos, &len) == BER_ERR_LENGTH,
+        "length rejects long form for 1");
+    pos = 0; len = 0;
+    ok_(berDecodeLength(bad2, sizeof bad2, &pos, &len) == BER_ERR_LENGTH,
+        "length rejects long form for 127");
+  }
 }
 
 static void test_int(void) {
@@ -133,6 +145,18 @@ static void test_oid(void) {
     pos = 0; nCap = 1;
     ok_(berDecodeOid(oid1, sizeof oid1, &pos, tiny, &nCap) == BER_ERR_OVERFLOW,
         "OID decode capacity 1 rejected");
+  }
+  // a leading 0x80 subidentifier octet is a non-minimal encoding the encoder
+  // never emits (#72)
+  {
+    uint8_t bad1[] = {0x06, 0x02, 0x80, 0x2b};        // "80 2b" arc 43
+    uint8_t bad2[] = {0x06, 0x03, 0x2b, 0x80, 0x01};  // second arc "80 01"
+    size_t pos = 0; uint32_t arcs[4]; size_t nArcs = 4;
+    ok_(berDecodeOid(bad1, sizeof bad1, &pos, arcs, &nArcs) == BER_ERR_OID,
+        "OID rejects non-minimal first subidentifier");
+    pos = 0; nArcs = 4;
+    ok_(berDecodeOid(bad2, sizeof bad2, &pos, arcs, &nArcs) == BER_ERR_OID,
+        "OID rejects non-minimal later subidentifier");
   }
   // roundtrip fuzz incl. large arcs
   for (int i = 0; i < 500; i++) {
