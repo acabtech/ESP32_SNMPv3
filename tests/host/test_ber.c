@@ -214,6 +214,101 @@ static void test_structs(void) {
   ok_(memcmp(buf + po, pdu, pl) == 0, "scopedPDU PDU bytes preserved");
 }
 
+// Trailing bytes inside composite decoders (PDU SEQUENCE, varbind SEQUENCE,
+// ScopedPDU SEQUENCE) are structurally invalid (issues 68).
+static void test_strict(void) {
+  uint8_t buf[512], content[256], inner[256];
+  uint32_t nm[] = {1, 3, 6, 1, 4, 1, 67018, 1, 1, 0};
+  uint8_t val42[8]; int vn = berEncodeInt32(val42, sizeof val42, 42);
+  BerVarbind vb;
+  memset(&vb, 0, sizeof vb);
+  memcpy(vb.name, nm, sizeof nm); vb.nameLen = 10;
+  vb.valueTlv = val42; vb.valueLen = (size_t)vn;
+  int r;
+  size_t n, pos, vbo, vbl, nOut;
+  uint32_t rid, st, ix;
+
+  // PDU SEQUENCE whose length covers one byte beyond the VarBindList
+  {
+    size_t cn = 0;
+    r = berEncodeInt32(content + cn, sizeof content - cn, 77); cn += (size_t)r;
+    r = berEncodeInt32(content + cn, sizeof content - cn, 0);  cn += (size_t)r;
+    r = berEncodeInt32(content + cn, sizeof content - cn, 0);  cn += (size_t)r;
+    r = berEncodeVarbind(inner, sizeof inner, nm, 10, val42, (size_t)vn);
+    ok_(r > 0, "strict: varbind encode");
+    r = berEncodeTlv(content + cn, sizeof content - cn, BER_TAG_SEQUENCE,
+                     inner, (size_t)r);
+    cn += (size_t)r;
+    content[cn++] = 0x00;                          // trailing byte
+    n = (size_t)berEncodeTlv(buf, sizeof buf, BER_TAG_GET_REQ, content, cn);
+    pos = 0; uint8_t tg; 
+    ok_(berDecodePduHeader(buf, n, &pos, &tg, &rid, &st, &ix, &vbo, &vbl)
+        == BER_ERR_TYPE, "strict: PDU trailing byte rejected");
+  }
+
+  // VarBind SEQUENCE with a byte after the value TLV
+  {
+    size_t vbn = 0, cn = 0, vtl;
+    uint8_t vbTlv[64];
+    r = berEncodeOid(inner, sizeof inner, nm, 10); vbn += (size_t)r;
+    memcpy(inner + vbn, val42, (size_t)vn); vbn += (size_t)vn;
+    inner[vbn++] = 0x00;                           // trailing byte
+    r = berEncodeInt32(content + cn, sizeof content - cn, 1);  cn += (size_t)r;
+    r = berEncodeInt32(content + cn, sizeof content - cn, 0);  cn += (size_t)r;
+    r = berEncodeInt32(content + cn, sizeof content - cn, 0);  cn += (size_t)r;
+    r = berEncodeTlv(vbTlv, sizeof vbTlv, BER_TAG_SEQUENCE, inner, vbn);
+    vtl = (size_t)r;
+    r = berEncodeTlv(content + cn, sizeof content - cn, BER_TAG_SEQUENCE,
+                     vbTlv, vtl);
+    cn += (size_t)r;
+    n = (size_t)berEncodeTlv(buf, sizeof buf, BER_TAG_GET_REQ, content, cn);
+    BerVarbind out[4];
+    pos = 0; uint8_t tg;
+    ok_(berDecodePdu(buf, n, &pos, &tg, &rid, &st, &ix, out, 4, &nOut)
+        == BER_ERR_TYPE, "strict: varbind trailing byte rejected");
+    // same varbind without the extra byte still decodes
+    r = berEncodeTlv(vbTlv, sizeof vbTlv, BER_TAG_SEQUENCE, inner, vbn - 1);
+    vtl = (size_t)r;
+    cn = 0;
+    r = berEncodeInt32(content + cn, sizeof content - cn, 1);  cn += (size_t)r;
+    r = berEncodeInt32(content + cn, sizeof content - cn, 0);  cn += (size_t)r;
+    r = berEncodeInt32(content + cn, sizeof content - cn, 0);  cn += (size_t)r;
+    r = berEncodeTlv(content + cn, sizeof content - cn, BER_TAG_SEQUENCE,
+                     vbTlv, vtl);
+    cn += (size_t)r;
+    n = (size_t)berEncodeTlv(buf, sizeof buf, BER_TAG_GET_REQ, content, cn);
+    pos = 0;
+    ok_(berDecodePdu(buf, n, &pos, &tg, &rid, &st, &ix, out, 4, &nOut) == BER_OK
+        && nOut == 1, "strict: exact varbind still decodes");
+  }
+
+  // ScopedPDU with a byte after the PDU TLV
+  {
+    uint8_t eid[] = {0x80, 0x00, 0x1f, 0x88, 0x80, 0xde, 0xad, 0xbe, 0xef, 0x00, 0x01};
+    uint8_t pdu3[256];
+    int pn = berEncodePdu(pdu3, sizeof pdu3, BER_TAG_GET_REQ, 7, 0, 0, &vb, 1);
+    ok_(pn > 0, "strict: PDU encode for scopedPDU");
+    size_t sn = 0;
+    r = berEncodeOctetString(content, sizeof content, eid, sizeof eid);
+    sn += (size_t)r;
+    r = berEncodeOctetString(content + sn, sizeof content - sn, NULL, 0);
+    sn += (size_t)r;
+    memcpy(content + sn, pdu3, (size_t)pn); sn += (size_t)pn;
+    content[sn++] = 0x00;                          // trailing byte
+    n = (size_t)berEncodeTlv(buf, sizeof buf, BER_TAG_SEQUENCE, content, sn);
+    size_t eo, el, no, nl, po, pl;
+    pos = 0;
+    ok_(berDecodeScopedPdu(buf, n, &pos, &eo, &el, &no, &nl, &po, &pl)
+        == BER_ERR_TYPE, "strict: scopedPDU trailing byte rejected");
+    // without the extra byte the PDU TLV exactly fills the content
+    n = (size_t)berEncodeTlv(buf, sizeof buf, BER_TAG_SEQUENCE, content, sn - 1);
+    pos = 0;
+    ok_(berDecodeScopedPdu(buf, n, &pos, &eo, &el, &no, &nl, &po, &pl) == BER_OK
+        && pl == (size_t)pn, "strict: exact scopedPDU still decodes");
+  }
+}
+
+static void test_strict(void);
 static void test_msg_a(void) {
   // decode sample A (discovery Report)
   uint8_t ver = 0; uint32_t mid = 0, msize = 0; uint8_t fl = 0, sm = 0;
@@ -269,6 +364,7 @@ int test_ber(void) {
   test_int();
   test_oid();
   test_structs();
+  test_strict();
   test_msg_a();
   test_msg_b();
   (void)checks;

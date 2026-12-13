@@ -402,6 +402,13 @@ static int decodeMibValue(const uint8_t* in, size_t off, size_t len,
   switch (tag) {
     case BER_TAG_INTEGER: {
       if (len == 0 || len > 4) return BER_ERR_OVERFLOW;
+      // Reject non-minimal bodies (X.690 §8.3.2), same rule berDecodeInt32()
+      // enforces: the leading 9 bits must not be all zeros or all ones.
+      if (len > 1) {
+        uint8_t b0 = in[off], b1 = in[off + 1];
+        if ((b0 == 0x00 && !(b1 & 0x80)) || (b0 == 0xFF && (b1 & 0x80)))
+          return BER_ERR_LENGTH;                     // non-minimal
+      }
       // Unsigned accumulator avoids left-shifting a negative signed value.
       uint32_t v = (in[off] & 0x80) ? 0xFFFFFFFFu : 0;
       for (size_t i = 0; i < len; i++) v = (v << 8) | in[off + i];
