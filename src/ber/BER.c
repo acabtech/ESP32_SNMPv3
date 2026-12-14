@@ -277,6 +277,8 @@ int berDecodeVarbind(const uint8_t* in, size_t max, size_t* pos,
 
   r = berDecodeTlv(in, contentEnd, pos, valueTag, valueLen);
   if (r < 0) return r;
+  if (*pos + *valueLen != contentEnd)
+    return BER_ERR_TYPE;              // trailing bytes inside the varbind
   *valueOff = *pos;
   *pos = contentEnd;   // skip value contents (uninterpreted here)
   return BER_OK;
@@ -338,6 +340,8 @@ int berDecodePduHeader(const uint8_t* in, size_t max, size_t* pos,
   if (vbsOff != NULL) *vbsOff = *pos;
   if (vbsLen != NULL) *vbsLen = len;
   *pos += len;
+  if (*pos != contentEnd)
+    return BER_ERR_TYPE;              // trailing bytes inside the PDU content
   return BER_OK;
 }
 
@@ -414,9 +418,14 @@ int berDecodeScopedPdu(const uint8_t* in, size_t max, size_t* pos,
   *ctxNameLen = len;
   *pos += len;
 
-  // remaining = PDU TLV
-  *pduOff = *pos;
-  *pduLen = contentEnd - *pos;
+  // remaining = PDU TLV: it must parse and exactly fill the rest of the
+  // ScopedPDU content (trailing bytes are structurally invalid).
+  size_t pduStart = *pos;
+  r = berDecodeTlv(in, contentEnd, pos, &t2, &len);
+  if (r < 0) return r;
+  if (*pos + len != contentEnd) return BER_ERR_TYPE;
+  *pduOff = pduStart;
+  *pduLen = contentEnd - pduStart;
   *pos = contentEnd;
   return BER_OK;
 }

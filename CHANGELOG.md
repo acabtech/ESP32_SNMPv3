@@ -5,6 +5,26 @@ All notable changes to ESP32-SNMPv3-Agent. Format: Keep a Changelog 1.1.
 ## [Unreleased]
 
 ### Fixed
+- **Reject trailing bytes inside decoded PDU, varbind, and ScopedPDU
+  sequences.** `berDecodePduHeader()` skipped the remainder of the PDU
+  content after the VarBindList without checking that the position reached
+  the content end, and `berDecodeVarbind()` / `berDecodeScopedPdu()` jumped
+  straight to their content end with no structural check, so trailing bytes
+  after the last field of a PDU SEQUENCE, inside a varbind SEQUENCE, or
+  after the PDU TLV inside a ScopedPDU were silently skipped and the message
+  processed as well-formed. All three decoders now require the decoded
+  fields to exactly fill the enclosing SEQUENCE content and return
+  `BER_ERR_TYPE` otherwise; such packets are counted as decode failures
+  instead of being accepted.
+- **Reject non-minimal INTEGER encodings in SET varbind values.**
+  `decodeMibValue()` only checked the INTEGER length range (1..4 octets),
+  so non-minimal bodies such as `00 00 00 2A` or `FF FF FF 05` — invalid
+  under X.690 §8.3.2 and already rejected by `berDecodeInt32()` in the
+  message envelope — were accepted and committed by SET requests. The same
+  minimality rule is now enforced for SET varbind INTEGER values
+  (`BER_ERR_LENGTH`, reported as `wrongType` like other value decode
+  failures), removing the decoder differential between envelope and varbind
+  paths.
 - **Report mbedTLS crypto failures instead of silently producing corrupt
   output.** The crypto seam (`src/usm/crypto.h`) returned `void`, so
   `crypto_esp32.c` discarded every mbedTLS return code: a failed SHA-256 or

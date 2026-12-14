@@ -262,6 +262,9 @@ static const uint32_t kSysNameOid[] = {1, 3, 6, 1, 2, 1, 1, 5, 0};
 static int32_t s_rejectVal = 0;
 static int32_t rejectGetter(void) { return s_rejectVal; }
 static bool rejectSetter(int32_t v) { (void)v; return false; }
+static int32_t s_acceptVal = 0;
+static int32_t acceptGetter(void) { return s_acceptVal; }
+static bool acceptSetter(int32_t v) { s_acceptVal = v; return true; }
 static const uint32_t kUptimeOid[]  = {1, 3, 6, 1, 2, 1, 1, 3, 0};
 static const uint32_t kContactOid[] = {1, 3, 6, 1, 2, 1, 1, 4, 0};
 static const uint32_t kStatsOid[6][12] = {
@@ -555,6 +558,44 @@ static void test_m2(void) {
           &status, &idx, vbs, 2, &nvbs, plain, &plainLen) == 0,
           "SET-type: parses");
       ok_(status == 7 && idx == 1, "SET-type: wrongType@1");
+    }
+
+    // 9f2) SET with a non-minimal INTEGER body (X.690 §8.3.2) -> wrongType;
+    // the scalar must not be committed
+    {
+      static bool regDone = false;
+      if (!regDone) {
+        regDone = true;
+        ok_(mibRegisterInt32("1.3.6.1.4.1.67018.99.2.0",
+                             acceptGetter, acceptSetter) >= 0,
+            "SET-nonmin: register accepting scalar");
+      }
+      const uint32_t kInt[10] = {1, 3, 6, 1, 4, 1, 67018, 99, 2, 0};
+      static const uint8_t padTlv[]  = {0x02, 0x04, 0x00, 0x00, 0x00, 0x2A};
+      static const uint8_t signTlv[] = {0x02, 0x04, 0xFF, 0xFF, 0xFF, 0x05};
+      for (int i = 0; i < 2; i++) {
+        BerVarbind vb;
+        memset(&vb, 0, sizeof vb);
+        memcpy(vb.name, kInt, sizeof kInt);
+        vb.nameLen = 10;
+        vb.valueTlv = (i == 0) ? padTlv : signTlv;
+        vb.valueLen = sizeof padTlv;
+        size_t pl2 = (size_t)berEncodePdu(pdu, sizeof pdu, BER_TAG_SET_REQ,
+                                          58, 0, 0, &vb, 1);
+        size_t rl2 = makeRequest(req, sizeof req, 911 + (size_t)i, 65507,
+                                 0x07, V_M2_BOOTS, V_M2_REQ_TIME, "telemetry",
+                                 pdu, pl2);
+        res = agentProcess(&s_agent, req, rl2, V_M2_PROC_MS,
+                           s_out, sizeof s_out, &n);
+        uint8_t pduTag; uint32_t reqId, status, idx;
+        BerVarbind vbs[2]; size_t nvbs = 0;
+        uint8_t plain[600]; size_t plainLen = 0;
+        ok_(res == AGENT_RESPONSE && inspectResponse(s_out, n, &pduTag, &reqId,
+            &status, &idx, vbs, 2, &nvbs, plain, &plainLen) == 0,
+            "SET-nonmin: parses");
+        ok_(status == 7 && idx == 1, "SET-nonmin: wrongType@1");
+      }
+      ok_(s_acceptVal == 0, "SET-nonmin: scalar not committed");
     }
 
     // 9g) SET unknown OID -> notWritable(17)
