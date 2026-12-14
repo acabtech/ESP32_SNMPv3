@@ -8,6 +8,16 @@ Robustness pass closing 7 tracker issues (#55, #56, #57, #60, #61, #62,
 #63). Fixes only; one C-core API signature tightened (agentInit).
 
 ### Fixed
+- **Inform ack receive loops used `sizeof` on a pointer (#65, #70).** Both
+  `pumpInform()` and the blocking `sendInform()` compared the received
+  datagram length against `sizeof rbuf` where `rbuf` was a `uint8_t*` alias
+  of `s_informRbuf` — i.e. 4 bytes on ESP32, not the 1500-byte buffer. Every
+  real manager Response failed the guard and was discarded as "oversized",
+  so informs could never be acknowledged on target (blocking always timed
+  out; async always ended in `informState() == 3`). The pointer aliases are
+  gone; both sites read into and bound by the `s_informRbuf` array itself.
+  Host tests could not see this: both sites live inside
+  `#if defined(ARDUINO_ARCH_ESP32)`.
 - **`agentInit` now validates instead of clipping (#62).** Returns `int`
   (0 ok / -1 on NULL or empty engine ID, or engineIdLen > 32) and fails
   rather than silently clipping — a clipped engine ID would be a *different*

@@ -375,12 +375,13 @@ static void informFinish(bool acked) {
 // socket for the manager's Response, then apply the RFC 3416 retry schedule.
 static void pumpInform() {
   if (!s_inform.active) return;
-  uint8_t* rbuf = s_informRbuf;
   int rn = s_trapUdp.parsePacket();
-  if (rn > 0 && (size_t)rn <= sizeof rbuf) {
-    s_trapUdp.read(rbuf, rn);
+  // Bound by the ARRAY, never a pointer alias: sizeof on a uint8_t* is the
+  // pointer size (4), which would discard every real ack (#65).
+  if (rn > 0 && (size_t)rn <= sizeof s_informRbuf) {
+    s_trapUdp.read(s_informRbuf, rn);
     if (agentInformAck(&s_inform, &s_state, s_informUser,
-                       rbuf, (size_t)rn)) {
+                       s_informRbuf, (size_t)rn)) {
       s_trapUdp.clear();
       informFinish(true);
       return;
@@ -551,13 +552,14 @@ bool SnmpV3Agent::sendInform(const char* username, const char* oid,
   // NOTE: blocks loop() for up to AGENT_INFORM_TOTAL_MS — use
   // sendInformAsync() when that is unacceptable.
   if (!startInform(username, oid, instance, value)) return false;
-  uint8_t* rbuf = s_informRbuf;   // shared with pumpInform (never concurrent)
   for (;;) {
     int rn = s_trapUdp.parsePacket();
-    if (rn > 0 && (size_t)rn <= sizeof rbuf) {
-      s_trapUdp.read(rbuf, rn);
+    // Shared with pumpInform (never concurrent); bound by the array, not a
+    // pointer alias (#65/#70).
+    if (rn > 0 && (size_t)rn <= sizeof s_informRbuf) {
+      s_trapUdp.read(s_informRbuf, rn);
       if (agentInformAck(&s_inform, &s_state, s_informUser,
-                         rbuf, (size_t)rn)) {
+                         s_informRbuf, (size_t)rn)) {
         s_trapUdp.clear();
         informFinish(true);
         return true;
