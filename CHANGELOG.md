@@ -2,10 +2,11 @@
 
 All notable changes to ESP32-SNMPv3-Agent. Format: Keep a Changelog 1.1.
 
-## [Unreleased]
+## [0.1.7] — 2026-12-14
 
-Robustness pass closing 7 tracker issues (#55, #56, #57, #60, #61, #62,
-#63). Fixes only; one C-core API signature tightened (agentInit).
+Robustness release closing 9 tracker issues (#55, #56, #57, #60, #61, #62,
+#63, #65, #70). Fixes only; one C-core API signature tightened (agentInit).
+No new features and no Arduino-facing API changes.
 
 ### Fixed
 - **Inform ack receive loops used `sizeof` on a pointer (#65, #70).** Both
