@@ -33,6 +33,12 @@ extern "C" {
 // unaffected; names longer than this simply can't match registered objects.
 #define MIB_ARCS_MAX   32
 
+// Widest BER TLV any MibValue can encode (issue #73): an MIB_ARCS_MAX-arc
+// OID value takes 1 tag + 2 length + (MIB_ARCS_MAX-1) subids x 5 B (~158),
+// which exceeds the OCTET STRING worst case (1 + 2 + MIB_OCTETS_MAX = 131).
+// Size varbind value buffers with this, not MIB_OCTETS_MAX + 16.
+#define MIB_VALUE_TLV_MAX (MIB_ARCS_MAX * 5 + 8)
+
 // --- Value model ------------------------------------------------------------
 typedef enum {
   MIB_T_INT32,      // INTEGER           -> BER 0x02

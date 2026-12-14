@@ -248,6 +248,58 @@ static void test_trap(void) {
       "trap: varbind2 OCTET STRING value");
 }
 
+// Issue 73: an OID-typed MibValue wider than the old MIB_OCTETS_MAX + 16
+// varbind buffer must still encode into the notification's value varbind.
+static bool wideOidGetter(void* ctx, MibValue* out) {
+  (void)ctx;
+  memset(out, 0, sizeof *out);
+  out->type = MIB_T_OID;
+  out->arcs[0] = 1;
+  out->arcs[1] = 3;
+  for (size_t i = 2; i < MIB_ARCS_MAX; i++) out->arcs[i] = 0xFFFFFFFFu;
+  out->arcsLen = MIB_ARCS_MAX;
+  return true;
+}
+
+static void test_trap_wide_oid_value(void) {
+  printf("== notify: maximal OID MibValue encode (issue 73) ==\n");
+  const uint32_t kWideOid[] = {1, 3, 6, 1, 4, 1, 67018, 21, 1, 0};
+  ok_(mibRegister(kWideOid, 10, MIB_T_OID, wideOidGetter, NULL) >= 0,
+      "notify-wide-oid: register MIB_T_OID value");
+
+  uint8_t msg[AGENT_MAX_MSG + 64];
+  size_t msgLen = 0;
+  ok_(agentBuildNotification(&s_agent, &s_agent.users[0], BER_TAG_TRAP_V2,
+                             0x11223358u, 0x11223358u,
+                             kWideOid, 10, 123456, V_M2_PROC_MS,
+                             msg, sizeof msg, &msgLen) == 0 && msgLen > 0,
+      "notify-wide-oid: trap built");
+
+  uint8_t pduTag, flags; uint32_t reqId;
+  BerVarbind vbs[4]; size_t nvbs = 0;
+  uint8_t plain[600]; size_t plainLen = 0;
+  ok_(inspectNotification(msg, msgLen, &pduTag, &reqId, &flags,
+                          vbs, 4, &nvbs, plain, &plainLen) == 0,
+      "notify-wide-oid: parses + MAC verifies");
+  ok_(nvbs == 3, "notify-wide-oid: 3 varbinds");
+  ok_(vbs[2].nameLen == 10 &&
+      memcmp(vbs[2].name, kWideOid, 10 * sizeof(uint32_t)) == 0,
+      "notify-wide-oid: varbind2 payload OID");
+  ok_(vbs[2].decValueTag == BER_TAG_OID, "notify-wide-oid: OID value tag");
+  {
+    uint32_t arcs[BER_OID_MAX_ARCS]; size_t na = BER_OID_MAX_ARCS; size_t p = 0;
+    uint8_t oidTlv[200];
+    int ot = berEncodeTlv(oidTlv, sizeof oidTlv, vbs[2].decValueTag,
+                          plain + vbs[2].decValueOff, vbs[2].decValueLen);
+    ok_(ot > 0, "notify-wide-oid: value TLV reassembled");
+    p = 0;
+    ok_(berDecodeOid(oidTlv, (size_t)ot, &p, arcs, &na) >= 0 &&
+        na == MIB_ARCS_MAX && arcs[0] == 1 && arcs[1] == 3 &&
+        arcs[MIB_ARCS_MAX - 1] == 0xFFFFFFFFu,
+        "notify-wide-oid: 32 maximal arcs preserved");
+  }
+}
+
 static void test_inform(void) {
   printf("== notifications: inform (M3) ==\n");
   uint8_t msg[AGENT_MAX_MSG + 64];
@@ -451,6 +503,7 @@ static void test_inform_ack_timeliness(void) {
 int test_notify(void) {
   agent_setup();
   test_trap();
+  test_trap_wide_oid_value();
   test_inform();
   test_inform_state_machine();
   test_inform_ack();

@@ -190,7 +190,10 @@ int berEncodeOid(uint8_t* out, size_t cap, const uint32_t* arcs, size_t nArcs) {
   if (arcs[0] > 2 || (arcs[0] < 2 && arcs[1] > 39)) return BER_ERR_OID;
   if (nArcs > BER_OID_MAX_ARCS) return BER_ERR_OID;
 
-  uint8_t body[128];
+  // Widest OID this function accepts: (BER_OID_MAX_ARCS-1) subids x 5 B.
+  // Sized to the arc cap, not a fixed 128, so maximal MibValue OID values
+  // (MIB_ARCS_MAX arcs) encode fully (issue #73).
+  uint8_t body[BER_OID_MAX_ARCS * 5];
   size_t n = 0;
   size_t nSub = 0;
   uint32_t first = arcs[0] * 40u + arcs[1];
