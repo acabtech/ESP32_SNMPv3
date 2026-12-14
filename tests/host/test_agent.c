@@ -825,10 +825,75 @@ static void test_engine_clock(void) {
   printf("  %d checks, %d failures\n", checks, fails);
 }
 
+// Issue 73: an OID-typed MibValue can carry MIB_ARCS_MAX arcs, whose BER
+// encoding (1 tag + 2 length + 31 subids x 5 B ~ 158 B) exceeds the old
+// MIB_OCTETS_MAX + 16 varbind value buffers, so the response build failed
+// with genErr even though the value is fully representable in MibValue.
+static bool wideOidGetter(void* ctx, MibValue* out) {
+  (void)ctx;
+  memset(out, 0, sizeof *out);
+  out->type = MIB_T_OID;
+  out->arcs[0] = 1;
+  out->arcs[1] = 3;
+  for (size_t i = 2; i < MIB_ARCS_MAX; i++) out->arcs[i] = 0xFFFFFFFFu;
+  out->arcsLen = MIB_ARCS_MAX;
+  return true;
+}
+
+static void test_wide_oid_value(void) {
+  printf("== agent core: maximal OID MibValue encode (issue 73) ==\n");
+  agent_setup();
+
+  const uint32_t kWideOid[] = {1, 3, 6, 1, 4, 1, 67018, 20, 1, 0};
+  ok_(mibRegister(kWideOid, 10, MIB_T_OID, wideOidGetter, NULL) >= 0,
+      "wide-oid: register MIB_T_OID value");
+
+  uint8_t pdu[200], req[700];
+  size_t n = 0;
+  size_t pl = makePdu(pdu, sizeof pdu, BER_TAG_GET_REQ, 60, 0, 0,
+                      kWideOid, 10, NULL, 0);
+  size_t rl = makeRequest(req, sizeof req, 911, 65507, 0x07,
+                          V_M2_BOOTS, V_M2_REQ_TIME, "telemetry", pdu, pl);
+  ok_(rl > 0, "wide-oid: build GET request");
+  int res = agentProcess(&s_agent, req, rl, V_M2_PROC_MS,
+                         s_out, sizeof s_out, &n);
+  ok_(res == AGENT_RESPONSE, "wide-oid: GET response (no genErr)");
+
+  uint8_t pduTag; uint32_t reqId, status, idx;
+  BerVarbind vbs[2]; size_t nvbs = 0;
+  uint8_t plain[600]; size_t plainLen = 0;
+  ok_(res == AGENT_RESPONSE && inspectResponse(s_out, n, &pduTag, &reqId,
+      &status, &idx, vbs, 2, &nvbs, plain, &plainLen) == 0,
+      "wide-oid: parses");
+  ok_(nvbs == 1 && status == 0, "wide-oid: single varbind, no error status");
+  ok_(vbs[0].nameLen == 10 &&
+      memcmp(vbs[0].name, kWideOid, 10 * sizeof(uint32_t)) == 0,
+      "wide-oid: varbind name");
+  ok_(vbs[0].decValueTag == BER_TAG_OID, "wide-oid: OID value tag");
+  {
+    uint32_t arcs[BER_OID_MAX_ARCS]; size_t na = BER_OID_MAX_ARCS; size_t p = 0;
+    uint8_t oidTlv[200];
+    int ot = berEncodeTlv(oidTlv, sizeof oidTlv, vbs[0].decValueTag,
+                          plain + vbs[0].decValueOff, vbs[0].decValueLen);
+    ok_(ot > 0, "wide-oid: value TLV reassembled");
+    p = 0;
+    ok_(berDecodeOid(oidTlv, (size_t)ot, &p, arcs, &na) >= 0 &&
+        na == MIB_ARCS_MAX, "wide-oid: 32 arcs decoded");
+    ok_(arcs[0] == 1 && arcs[1] == 3, "wide-oid: leading arcs");
+    bool allMax = true;
+    for (size_t i = 2; i < MIB_ARCS_MAX; i++)
+      if (arcs[i] != 0xFFFFFFFFu) allMax = false;
+    ok_(allMax, "wide-oid: maximal subids preserved");
+  }
+
+  printf("  %d checks, %d failures\n", checks, fails);
+}
+
 int test_agent(void) {
   test_m2();
   test_decrypt_failure_report();
   test_agent_init_oversize_engineid();
   test_engine_clock();
+  test_wide_oid_value();
   return fails;
 }

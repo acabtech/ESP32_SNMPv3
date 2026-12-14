@@ -35,7 +35,7 @@ static uint8_t     s_ct[AGENT_MAX_MSG + 64];
 static uint8_t     s_sec[256];
 static size_t      s_secLen;
 static uint8_t     s_plain[AGENT_MAX_MSG];
-static uint8_t     s_vbValue[AGENT_MAX_VBS][MIB_OCTETS_MAX + 16];
+static uint8_t     s_vbValue[AGENT_MAX_VBS][MIB_VALUE_TLV_MAX];
 static BerVarbind  s_vbs[AGENT_MAX_VBS];
 static BerVarbind  s_outVbs[AGENT_MAX_VBS];
 
@@ -886,7 +886,7 @@ int agentBuildNotification(AgentState* s, const AgentUser* user,
 
   engineTimeNow(s, nowMs);   // refresh the authoritative clock
 
-  uint8_t vb0[8], vb1[BER_OID_MAX_ARCS * 5 + 8], vb2[MIB_OCTETS_MAX + 16];
+  uint8_t vb0[8], vb1[BER_OID_MAX_ARCS * 5 + 8], vb2[MIB_VALUE_TLV_MAX];
   BerVarbind vbs[3];
   size_t nvbs = 0;
 

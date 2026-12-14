@@ -194,6 +194,14 @@ bool SnmpV3Agent::addUser(const char* username,
   return agentAddUser(&s_state, username, authKu, privKu) >= 0;
 }
 
+// Strict hex-digit test (issue #66): the conversion idiom in setEngineId maps
+// non-hex characters like '@' (0x40) and '`' (0x60) through its letter branch
+// to digit 9, so validation must happen on the character, not the digit.
+static bool isHexChar(char c) {
+  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+         (c >= 'A' && c <= 'F');
+}
+
 bool SnmpV3Agent::setEngineId(const char* engineIdHex) {
   if (s_begun) return false;   // must precede begin()
   if (engineIdHex == NULL) return false;
@@ -201,6 +209,8 @@ bool SnmpV3Agent::setEngineId(const char* engineIdHex) {
   if (hexLen < 10 || hexLen > 64 || (hexLen % 2) != 0) return false;  // 5..32 octets
   size_t octets = hexLen / 2;
   for (size_t i = 0; i < octets; i++) {
+    if (!isHexChar(engineIdHex[2 * i]) || !isHexChar(engineIdHex[2 * i + 1]))
+      return false;
     uint8_t hi = (uint8_t)((engineIdHex[2 * i]     <= '9')
                                ? engineIdHex[2 * i] - '0'
                                : (engineIdHex[2 * i] | 0x20) - 'a' + 10);
