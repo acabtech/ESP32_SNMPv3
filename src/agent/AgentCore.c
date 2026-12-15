@@ -628,7 +628,12 @@ static int agentProcessImpl(AgentState* s, const uint8_t* in0, size_t inLen,
     }
     plainLen = sdl;
   } else {
-    if (sdl < 2 || sdl > sizeof s_plain) return AGENT_ERR_DROP;
+    if (sdl < 2 || sdl > sizeof s_plain) {
+      // Same malformed-input accounting as the priv branch above (the
+      // droppedPkts outcome is added by the agentProcess wrapper).
+      s->counters.parseErrors++;
+      return AGENT_ERR_DROP;
+    }
     memcpy(s_plain, in + sdo, sdl);
     plainLen = sdl;
   }
