@@ -1049,8 +1049,10 @@ int agentInformAck(AgentInform* inf, AgentState* s, const AgentUser* user,
       memcmp(sp.user, user->name, user->nameLen) != 0)
     return 0;
 
-  // Inform responses must be authenticated (authPriv mirrors the request).
-  if (!(flags & 0x01)) return 0;
+  // Inform responses must mirror the request's security level: informs are
+  // always sent authPriv (agentBuildNotification), so an authNoPriv reply is
+  // a downgrade attack or a misbehaving manager, never a valid ACK (#77).
+  if ((flags & 0x03) != 0x03) return 0;
   {
     uint8_t digest[SNMPV3_SHA256_KEY];
     uint8_t saved[SNMPV3_SHA256_MAC];

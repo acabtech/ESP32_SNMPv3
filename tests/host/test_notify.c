@@ -135,13 +135,16 @@ static int inspectNotification(const uint8_t* msg, size_t len,
 
 // --- manager Response builder (for the inform ack test) ---------------------
 
-// Build an authPriv v3 Response PDU from the manager back to the agent, with
-// the agent's engineID/boots/time and the user's keys (the agent is the
-// authoritative engine for a notification it sent). `vbs`/`nvbs` echo the
-// Inform's variable-bindings (RFC 3416 §4.2.6); NULL/0 sends an empty list.
+// Build an authenticated v3 Response PDU from the manager back to the agent,
+// with the agent's engineID/boots/time and the user's keys (the agent is the
+// authoritative engine for a notification it sent). `flags` is the response
+// security level: 0x07 authPriv, 0x01 authNoPriv (downgrade, #77).
+// `vbs`/`nvbs` echo the Inform's variable-bindings (RFC 3416 §4.2.6);
+// NULL/0 sends an empty list.
 static size_t makeManagerResponse(uint8_t* out, size_t cap,
                                   uint32_t msgId, uint32_t reqId,
                                   uint32_t boots, uint32_t time,
+                                  uint8_t flags,
                                   const BerVarbind* vbs, size_t nvbs) {
   uint8_t pdu[512];
   int pl = berEncodePdu(pdu, sizeof pdu, BER_TAG_RESPONSE, reqId, 0, 0,
@@ -152,18 +155,25 @@ static size_t makeManagerResponse(uint8_t* out, size_t cap,
                              (const uint8_t*)"", 0, pdu, (size_t)pl);
   if (r < 0) return 0;
   size_t scopedLen = (size_t)r;
-  uint8_t iv[SNMPV3_AES_IV];
-  usmAesMakeIv(iv, boots, time, kSalt1);
-  if (usmAesCfbEncrypt(V_MSG_B_PRIVKEY, iv, scoped, ct, scopedLen) < 0)
-    return 0;
+  const uint8_t* msgData = scoped;
+  size_t msgDataLen = scopedLen;
+  if (flags & 0x02) {
+    uint8_t iv[SNMPV3_AES_IV];
+    usmAesMakeIv(iv, boots, time, kSalt1);
+    if (usmAesCfbEncrypt(V_MSG_B_PRIVKEY, iv, scoped, ct, scopedLen) < 0)
+      return 0;
+    msgData = ct;
+  }
   static const uint8_t zeroAuth[SNMPV3_SHA256_MAC] = {0};
+  static const uint8_t zeroSalt[SNMPV3_PRIV_SALT] = {0};
   size_t secLen = 0;
   r = usmBuildSecurityParams(sec, sizeof sec, V_M2_ENGID, V_M2_ENGID_LEN,
                              boots, time, (const uint8_t*)"telemetry", 9,
-                             zeroAuth, kSalt1, &secLen);
+                             zeroAuth, (flags & 0x02) ? kSalt1 : zeroSalt,
+                             &secLen);
   if (r < 0) return 0;
-  r = berEncodeV3Message(out, cap, msgId, 65507, 0x07, 3, sec, secLen,
-                         ct, scopedLen);
+  r = berEncodeV3Message(out, cap, msgId, 65507, flags, 3, sec, secLen,
+                         msgData, msgDataLen);
   if (r < 0) return 0;
   size_t msgLen = (size_t)r;
 
@@ -562,7 +572,7 @@ static void test_inform_ack(void) {
   uint8_t resp[AGENT_MAX_MSG + 64];
   size_t respLen = makeManagerResponse(resp, sizeof resp, 0x99u, reqId,
                                        s_agent.clock.boots, s_agent.clock.time,
-                                       evbs, 3);
+                                       0x07, evbs, 3);
   ok_(respLen > 0, "inform-ack: manager response built (3 varbinds)");
   ok_(agentInformAck(&inf, &s_agent, &s_agent.users[0], resp, respLen) == 1,
       "inform-ack: matching response echoed acknowledged");
@@ -572,17 +582,27 @@ static void test_inform_ack(void) {
   agentInformStart(&inf, msg, msgLen, 0x0BADF00Du, reqId, V_M2_PROC_MS);
   respLen = makeManagerResponse(resp, sizeof resp, 0x99u, reqId + 1,
                                 s_agent.clock.boots, s_agent.clock.time,
-                                evbs, 3);
+                                0x07, evbs, 3);
   ok_(respLen > 0, "inform-ack: mismatched response built");
   ok_(agentInformAck(&inf, &s_agent, &s_agent.users[0], resp, respLen) == 0,
       "inform-ack: wrong request-id rejected");
   ok_(inf.active, "inform-ack: still pending after mismatch");
 
+  // downgraded authNoPriv response -> not acknowledged (#77)
+  agentInformStart(&inf, msg, msgLen, 0x0BADF00Du, reqId, V_M2_PROC_MS);
+  respLen = makeManagerResponse(resp, sizeof resp, 0x99u, reqId,
+                                s_agent.clock.boots, s_agent.clock.time,
+                                0x01, evbs, 3);
+  ok_(respLen > 0, "inform-ack: authNoPriv response built");
+  ok_(agentInformAck(&inf, &s_agent, &s_agent.users[0], resp, respLen) == 0,
+      "inform-ack: downgraded authNoPriv rejected");
+  ok_(inf.active, "inform-ack: still pending after downgrade");
+
   // tampered MAC -> not acknowledged
   agentInformStart(&inf, msg, msgLen, 0x0BADF00Du, reqId, V_M2_PROC_MS);
   respLen = makeManagerResponse(resp, sizeof resp, 0x99u, reqId,
                                 s_agent.clock.boots, s_agent.clock.time,
-                                evbs, 3);
+                                0x07, evbs, 3);
   resp[respLen - 1] ^= 0xFF;
   ok_(agentInformAck(&inf, &s_agent, &s_agent.users[0], resp, respLen) == 0,
       "inform-ack: tampered MAC rejected");
