@@ -2,6 +2,32 @@
 
 All notable changes to ESP32-SNMPv3-Agent. Format: Keep a Changelog 1.1.
 
+## [Unreleased]
+
+### Fixed
+- **SET rejected non-minimal INTEGER encodings (#79).** `decodeMibValue()`
+  accepted redundant leading sign octets (e.g. `02 03 00 00 01` for 1) that
+  `berDecodeInt32()` rejects, so the same bytes were valid on the SET path
+  and malformed on the message path. SET now applies the same minimality
+  rule.
+- **Malformed noPriv msgData counted as a parse error (#78).** The
+  unencrypted msgData length guard dropped the datagram without
+  incrementing `parseErrors`, unlike the priv branch and every other
+  malformed-input site. Defensive: that branch is behind the authPriv-only
+  security gate today, but the counter treatment stays consistent if the
+  gate changes.
+- **Inform acknowledgements require authPriv (#77).** `agentInformAck()`
+  only checked the auth flag, so an authNoPriv response could acknowledge
+  an authPriv inform. Informs are always sent authPriv and RFC 3412 §7.1
+  requires the response to use the same security level; a downgraded reply
+  is now rejected as a non-ack.
+- **Large request varbinds are echoed by reference in error responses
+  (#76).** Error responses re-encoded each request value TLV into the
+  per-varbind MIB scratch buffer, so a request value larger than that made
+  encoding fail and the authenticated SET was silently dropped instead of
+  answered with `wrongType`. The response varbind now points at the
+  original TLV in the request plaintext; no extra buffer.
+
 ## [0.1.7] — 2026-12-14
 
 Robustness release closing 9 tracker issues (#55, #56, #57, #60, #61, #62,
