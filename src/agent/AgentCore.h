@@ -149,10 +149,10 @@ int agentInformStart(AgentInform* inf, const uint8_t* msg, size_t msgLen,
 // -1 = give up (budget exhausted). Clears `active` on -1.
 int agentInformTick(AgentInform* inf, uint32_t nowMs);
 
-// Verify a manager response against a pending inform: envelope + engineID +
-// user + timeliness + MAC + decrypt + Response PDU with a matching
-// request-id. Returns 1 = acknowledged (clears `active`), 0 = no match /
-// not an ack.
+// Verify a manager response against a pending inform: envelope + security
+// level (authPriv, mirroring the request) + engineID + user + timeliness +
+// MAC + decrypt + Response PDU with a matching request-id. Returns 1 =
+// acknowledged (clears `active`), 0 = no match / not an ack.
 int agentInformAck(AgentInform* inf, AgentState* s, const AgentUser* user,
                    const uint8_t* resp, size_t respLen, uint32_t nowMs);
 

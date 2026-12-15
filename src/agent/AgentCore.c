@@ -1014,8 +1014,10 @@ int agentInformAck(AgentInform* inf, AgentState* s, const AgentUser* user,
   engineTimeNow(s, nowMs);
   if (usmTimelinessCheck(&s->clock, sp.boots, sp.time, nowMs) < 0) return 0;
 
-  // Inform responses must be authenticated (authPriv mirrors the request).
-  if (!(flags & 0x01)) return 0;
+  // Inform responses must be authPriv, mirroring the securityLevel the inform
+  // was sent with (issue #77, RFC 3412 §7.1): an authNoPriv "ack" would
+  // downgrade the confidentiality this agent established on the request.
+  if ((flags & 0x03) != 0x03) return 0;
   {
     uint8_t digest[SNMPV3_SHA256_KEY];
     uint8_t saved[SNMPV3_SHA256_MAC];
