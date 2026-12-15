@@ -419,16 +419,16 @@ static int decodeMibValue(const uint8_t* in, size_t off, size_t len,
 
 // Echo a request varbind into the response list (error responses per
 // RFC 3416 §4.2.x: "same values in request-id and variable-bindings").
-static int echoVarbind(const BerVarbind* reqVb, const uint8_t* in,
-                       BerVarbind* outVb, uint8_t* valueBuf, size_t valueCap) {
-  int n = berEncodeTlv(valueBuf, valueCap, reqVb->decValueTag,
-                       in + reqVb->decValueOff, reqVb->decValueLen);
-  if (n < 0) return -1;
+// The original value TLV is referenced in place in the request plaintext
+// instead of being re-encoded: a request value can be as large as the whole
+// message, while the per-varbind scratch buffers are MIB-sized (#76).
+static void echoVarbind(const BerVarbind* reqVb, const uint8_t* in,
+                        BerVarbind* outVb) {
+  size_t tlvOff = reqVb->decValueOff - reqVb->decValueHdrLen;
+  outVb->valueTlv = in + tlvOff;
+  outVb->valueLen = (size_t)reqVb->decValueHdrLen + reqVb->decValueLen;
   memcpy(outVb->name, reqVb->name, reqVb->nameLen * sizeof outVb->name[0]);
   outVb->nameLen = reqVb->nameLen;
-  outVb->valueTlv = valueBuf;
-  outVb->valueLen = (size_t)n;
-  return 0;
 }
 
 // --- main entry -------------------------------------------------------------
@@ -822,10 +822,7 @@ static int agentProcessImpl(AgentState* s, const uint8_t* in0, size_t inLen,
   if (errStatus != SNMP_ERR_NO_ERROR && errStatus != SNMP_ERR_TOO_BIG) {
     nvbOut = 0;
     for (size_t i = 0; i < nvbs; i++) {
-      if (echoVarbind(&s_vbs[i], s_plain, &s_outVbs[i],
-                      s_vbValue[i], sizeof s_vbValue[i]) < 0) {
-        return AGENT_ERR_DROP;
-      }
+      echoVarbind(&s_vbs[i], s_plain, &s_outVbs[i]);
       nvbOut++;
     }
   }

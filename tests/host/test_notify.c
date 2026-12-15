@@ -213,7 +213,7 @@ static void test_trap(void) {
 
   uint8_t pduTag, flags; uint32_t reqId;
   BerVarbind vbs[4]; size_t nvbs = 0;
-  uint8_t plain[600]; size_t plainLen = 0;
+  uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
   ok_(inspectNotification(msg, msgLen, &pduTag, &reqId, &flags,
                           vbs, 4, &nvbs, plain, &plainLen) == 0,
       "trap: parses + MAC verifies");
@@ -285,7 +285,7 @@ static void test_trap_value(void) {
 
   uint8_t pduTag, flags; uint32_t reqId;
   BerVarbind vbs[4]; size_t nvbs = 0;
-  uint8_t plain[600]; size_t plainLen = 0;
+  uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
   ok_(inspectNotification(msg, msgLen, &pduTag, &reqId, &flags,
                           vbs, 4, &nvbs, plain, &plainLen) == 0,
       "trap-value: parses + MAC verifies");
@@ -360,7 +360,7 @@ static void test_trap_generic(void) {
 
     uint8_t pduTag, flags; uint32_t reqId;
     BerVarbind vbs[4]; size_t nvbs = 0;
-    uint8_t plain[600]; size_t plainLen = 0;
+    uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
     ok_(inspectNotification(msg, msgLen, &pduTag, &reqId, &flags,
                             vbs, 4, &nvbs, plain, &plainLen) == 0,
         "generic: parses + MAC verifies");
@@ -427,7 +427,7 @@ static void test_notify_per_user(void) {
   s_iaKey = wAuth; s_ipKey = wPriv;
   uint8_t pduTag, flags; uint32_t reqId;
   BerVarbind vbs[4]; size_t nvbs = 0;
-  uint8_t plain[600]; size_t plainLen = 0;
+  uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
   ok_(inspectNotification(msg, msgLen, &pduTag, &reqId, &flags,
                           vbs, 4, &nvbs, plain, &plainLen) == 0,
       "per-user: watchdog MAC verifies + decrypts");
@@ -495,7 +495,7 @@ static void test_inform(void) {
 
   uint8_t pduTag, flags; uint32_t reqId;
   BerVarbind vbs[4]; size_t nvbs = 0;
-  uint8_t plain[600]; size_t plainLen = 0;
+  uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
   ok_(inspectNotification(msg, msgLen, &pduTag, &reqId, &flags,
                           vbs, 4, &nvbs, plain, &plainLen) == 0,
       "inform: parses + MAC verifies");

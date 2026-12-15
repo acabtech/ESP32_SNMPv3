@@ -260,7 +260,8 @@ int berEncodeVarbind(uint8_t* out, size_t cap,
 
 int berDecodeVarbind(const uint8_t* in, size_t max, size_t* pos,
                      uint32_t* name, size_t* nameLen,
-                     uint8_t* valueTag, size_t* valueOff, size_t* valueLen) {
+                     uint8_t* valueTag, size_t* valueOff, size_t* valueLen,
+                     uint8_t* valueHdrLen) {
   uint8_t tag;
   size_t len;
   int r = berDecodeTlv(in, max, pos, &tag, &len);
@@ -273,8 +274,10 @@ int berDecodeVarbind(const uint8_t* in, size_t max, size_t* pos,
   if (r < 0) return r;
   *nameLen = nArcs;
 
+  size_t tlvStart = *pos;
   r = berDecodeTlv(in, contentEnd, pos, valueTag, valueLen);
   if (r < 0) return r;
+  if (valueHdrLen != NULL) *valueHdrLen = (uint8_t)(*pos - tlvStart);
   *valueOff = *pos;
   *pos = contentEnd;   // skip value contents (uninterpreted here)
   return BER_OK;
@@ -356,7 +359,7 @@ int berDecodePdu(const uint8_t* in, size_t max, size_t* pos,
     r = berDecodeVarbind(in, vbEnd, &vbOff,
                          vbs[n].name, &nameLen,
                          &vbs[n].decValueTag, &vbs[n].decValueOff,
-                         &vbs[n].decValueLen);
+                         &vbs[n].decValueLen, &vbs[n].decValueHdrLen);
     if (r < 0) return r;
     vbs[n].nameLen = nameLen;
     n++;

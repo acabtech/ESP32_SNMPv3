@@ -104,7 +104,8 @@ int berEncodeVarbind(uint8_t* out, size_t cap,
 // how to interpret it (agent core, M2).
 int berDecodeVarbind(const uint8_t* in, size_t max, size_t* pos,
                      uint32_t* name, size_t* nameLen,
-                     uint8_t* valueTag, size_t* valueOff, size_t* valueLen);
+                     uint8_t* valueTag, size_t* valueOff, size_t* valueLen,
+                     uint8_t* valueHdrLen);
 
 // --- Varbind lists & PDUs (RFC 3416 §8.6) ----------------------------------
 typedef struct {
@@ -113,6 +114,7 @@ typedef struct {
   const uint8_t* valueTlv;   // encode: pre-built BER TLV of the value
   size_t    valueLen;
   uint8_t   decValueTag;     // decode: value tag
+  uint8_t   decValueHdrLen;   // decode: tag + length octets (TLV header)
   size_t    decValueOff;     // decode: value octets offset into input buffer
   size_t    decValueLen;
 } BerVarbind;

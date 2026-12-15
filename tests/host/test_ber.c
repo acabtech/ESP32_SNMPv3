@@ -225,7 +225,7 @@ static void test_structs(void) {
     uint32_t outNm[BER_OID_MAX_ARCS]; size_t outNmLen = BER_OID_MAX_ARCS;
     uint8_t vTag = 0; size_t vOff = 0, vLen = 0;
     int br = berDecodeVarbind(bigBuf, (size_t)bn, &pos2, outNm, &outNmLen,
-                              &vTag, &vOff, &vLen);
+                              &vTag, &vOff, &vLen, NULL);
     ok_(br == BER_OK && outNmLen == BER_OID_MAX_ARCS,
         "varbind max-arcs OID decode");
     int sameNm = 1;

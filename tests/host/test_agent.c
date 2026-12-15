@@ -260,10 +260,11 @@ static int inspectResponse(const uint8_t* resp, size_t len,
                        (int32_t*)&time) < 0) return -1;
     uint8_t iv[SNMPV3_AES_IV];
     usmAesMakeIv(iv, boots, time, resp + spo + tlv[5].off);
+    if (bodyLen > AGENT_MAX_MSG) return -1;
     if (usmAesCfbDecrypt(V_MSG_B_PRIVKEY, iv, body, plain, bodyLen) < 0)
       return -1;
   } else {
-    if (bodyLen > 600) return -1;
+    if (bodyLen > AGENT_MAX_MSG) return -1;
     memcpy(plain, body, bodyLen);
   }
   *plainLen = bodyLen;
@@ -303,7 +304,7 @@ static void test_report(const uint8_t* req, size_t reqLen, size_t statIdx,
   if (res != AGENT_RESPONSE) return;
   uint8_t pduTag; uint32_t reqId, status, idx;
   BerVarbind vbs[2]; size_t nvbs = 0;
-  uint8_t plain[600]; size_t plainLen = 0;
+  uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
   ok_(inspectResponse(s_out, n, &pduTag, &reqId, &status, &idx,
                       vbs, 2, &nvbs, plain, &plainLen) == 0,
       "report parses");
@@ -378,7 +379,7 @@ static void test_m2(void) {
     ok_(res == AGENT_RESPONSE, "SET: response");
     uint8_t pduTag; uint32_t reqId, status, idx;
     BerVarbind vbs[2]; size_t nvbs = 0;
-    uint8_t plain[600]; size_t plainLen = 0;
+    uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
     ok_(inspectResponse(s_out, n, &pduTag, &reqId, &status, &idx,
                         vbs, 2, &nvbs, plain, &plainLen) == 0, "SET: parses");
     ok_(pduTag == BER_TAG_RESPONSE && status == 0 && idx == 0, "SET: ok PDU");
@@ -407,7 +408,7 @@ static void test_m2(void) {
     ok_(res == AGENT_RESPONSE, "GETNEXT: response");
     uint8_t pduTag; uint32_t reqId, status, idx;
     BerVarbind vbs[2]; size_t nvbs = 0;
-    uint8_t plain[600]; size_t plainLen = 0;
+    uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
     ok_(inspectResponse(s_out, n, &pduTag, &reqId, &status, &idx,
                         vbs, 2, &nvbs, plain, &plainLen) == 0, "GETNEXT: parses");
     ok_(nvbs == 1 && vbs[0].nameLen == 9 &&
@@ -435,7 +436,7 @@ static void test_m2(void) {
     {
       uint8_t pduTag; uint32_t reqId, status, idx;
       BerVarbind vbs[2]; size_t nvbs = 0;
-      uint8_t plain[600]; size_t plainLen = 0;
+      uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
       ok_(inspectResponse(s_out, n, &pduTag, &reqId, &status, &idx,
                           vbs, 2, &nvbs, plain, &plainLen) == 0, "unknown: parses");
       ok_(nvbs == 1 && vbs[0].decValueTag == BER_TAG_NOSUCHOBJECT,
@@ -452,7 +453,7 @@ static void test_m2(void) {
     {
       uint8_t pduTag; uint32_t reqId, status, idx;
       BerVarbind vbs[2]; size_t nvbs = 0;
-      uint8_t plain[600]; size_t plainLen = 0;
+      uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
       ok_(res == AGENT_RESPONSE && inspectResponse(s_out, n, &pduTag, &reqId,
           &status, &idx, vbs, 2, &nvbs, plain, &plainLen) == 0,
           "parent-GET: parses");
@@ -469,7 +470,7 @@ static void test_m2(void) {
       res = agentProcess(&s_agent, req, rl, V_M2_PROC_MS, s_out, sizeof s_out, &n);
       uint8_t pduTag; uint32_t reqId, status, idx;
       BerVarbind vbs[2]; size_t nvbs = 0;
-      uint8_t plain[600]; size_t plainLen = 0;
+      uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
       ok_(res == AGENT_RESPONSE && inspectResponse(s_out, n, &pduTag, &reqId,
           &status, &idx, vbs, 2, &nvbs, plain, &plainLen) == 0,
           "uptime-GET: parses");
@@ -502,7 +503,7 @@ static void test_m2(void) {
       res = agentProcess(&s_agent, req, rl2, V_M2_PROC_MS, s_out, sizeof s_out, &n);
       uint8_t pduTag; uint32_t reqId, status, idx;
       BerVarbind vbs[32]; size_t nvbs = 0;
-      uint8_t plain[600]; size_t plainLen = 0;
+      uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
       ok_(res == AGENT_RESPONSE && inspectResponse(s_out, n, &pduTag, &reqId,
           &status, &idx, vbs, 32, &nvbs, plain, &plainLen) == 0,
           "bulk: parses");
@@ -544,7 +545,7 @@ static void test_m2(void) {
       res = agentProcess(&s_agent, req, rl2, V_M2_PROC_MS, s_out, sizeof s_out, &n);
       uint8_t pduTag; uint32_t reqId, status, idx;
       BerVarbind vbs[2]; size_t nvbs = 0;
-      uint8_t plain[600]; size_t plainLen = 0;
+      uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
       ok_(res == AGENT_RESPONSE && inspectResponse(s_out, n, &pduTag, &reqId,
           &status, &idx, vbs, 2, &nvbs, plain, &plainLen) == 0,
           "SET-RO: parses");
@@ -570,7 +571,7 @@ static void test_m2(void) {
       res = agentProcess(&s_agent, req, rl2, V_M2_PROC_MS, s_out, sizeof s_out, &n);
       uint8_t pduTag; uint32_t reqId, status, idx;
       BerVarbind vbs[2]; size_t nvbs = 0;
-      uint8_t plain[600]; size_t plainLen = 0;
+      uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
       ok_(res == AGENT_RESPONSE && inspectResponse(s_out, n, &pduTag, &reqId,
           &status, &idx, vbs, 2, &nvbs, plain, &plainLen) == 0,
           "SET-type: parses");
@@ -594,7 +595,7 @@ static void test_m2(void) {
       res = agentProcess(&s_agent, req, rl2, V_M2_PROC_MS, s_out, sizeof s_out, &n);
       uint8_t pduTag; uint32_t reqId, status, idx;
       BerVarbind vbs[2]; size_t nvbs = 0;
-      uint8_t plain[600]; size_t plainLen = 0;
+      uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
       ok_(res == AGENT_RESPONSE && inspectResponse(s_out, n, &pduTag, &reqId,
           &status, &idx, vbs, 2, &nvbs, plain, &plainLen) == 0,
           "SET-noobj: parses");
@@ -624,7 +625,7 @@ static void test_m2(void) {
       ok_(res == AGENT_RESPONSE, "tooBig: response");
       uint8_t pduTag; uint32_t reqId, status, idx;
       BerVarbind vbs[2]; size_t nvbs = 0;
-      uint8_t plain[600]; size_t plainLen = 0;
+      uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
       ok_(inspectResponse(s_out, n, &pduTag, &reqId, &status, &idx,
                           vbs, 2, &nvbs, plain, &plainLen) == 0, "tooBig: parses");
       ok_(status == 1 && idx == 0 && nvbs == 0, "tooBig: status=1, no varbinds");
@@ -662,7 +663,7 @@ static void test_m2(void) {
       res = agentProcess(&s_agent, req, rl2, V_M2_PROC_MS, s_out, sizeof s_out, &n);
       uint8_t pduTag; uint32_t reqId, status, idx;
       BerVarbind rvbs[2]; size_t rnvbs = 0;
-      uint8_t plain[600]; size_t plainLen = 0;
+      uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
       ok_(res == AGENT_RESPONSE && inspectResponse(s_out, n, &pduTag, &reqId,
           &status, &idx, rvbs, 2, &rnvbs, plain, &plainLen) == 0,
           "SET-atomic: parses");
@@ -686,12 +687,43 @@ static void test_m2(void) {
       res = agentProcess(&s_agent, req, rl2, V_M2_PROC_MS, s_out, sizeof s_out, &n);
       uint8_t pduTag; uint32_t reqId, status, idx;
       BerVarbind rvbs[2]; size_t rnvbs = 0;
-      uint8_t plain[600]; size_t plainLen = 0;
+      uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
       ok_(res == AGENT_RESPONSE && inspectResponse(s_out, n, &pduTag, &reqId,
           &status, &idx, rvbs, 2, &rnvbs, plain, &plainLen) == 0,
           "SET-nonmin: parses");
       ok_(status == SNMP_ERR_WRONG_TYPE && idx == 1,
           "SET-nonmin: non-minimal INTEGER rejected as wrongType@1");
+    }
+
+    // 9i-ter) error responses must echo a request value TLV larger than the
+    // per-varbind MIB scratch buffer (#76): a 200-byte OCTET STRING is
+    // rejected by decodeMibValue (> MIB_OCTETS_MAX) but still has to be
+    // echoed in the wrongType response instead of silently dropping it.
+    {
+      const uint32_t kName[9] = {1, 3, 6, 1, 2, 1, 1, 5, 0};
+      uint8_t bigVal[200];
+      memset(bigVal, 'A', sizeof bigVal);
+      uint8_t valTlv[256];
+      int vt = berEncodeOctetString(valTlv, sizeof valTlv, bigVal,
+                                    sizeof bigVal);
+      uint8_t bigPdu[512];
+      size_t pl2 = makePdu(bigPdu, sizeof bigPdu, BER_TAG_SET_REQ, 4244, 0, 0,
+                           kName, 9, valTlv, (size_t)vt);
+      size_t rl2 = makeRequest(req, sizeof req, 912, 65507, 0x07,
+                               V_M2_BOOTS, V_M2_REQ_TIME, "telemetry", bigPdu, pl2);
+      res = agentProcess(&s_agent, req, rl2, V_M2_PROC_MS, s_out, sizeof s_out, &n);
+      uint8_t pduTag; uint32_t reqId, status, idx;
+      BerVarbind rvbs[2]; size_t rnvbs = 0;
+      uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
+      ok_(res == AGENT_RESPONSE && inspectResponse(s_out, n, &pduTag, &reqId,
+          &status, &idx, rvbs, 2, &rnvbs, plain, &plainLen) == 0,
+          "SET-bigecho: parses");
+      ok_(status == SNMP_ERR_WRONG_TYPE && idx == 1,
+          "SET-bigecho: wrongType@1");
+      ok_(rnvbs == 1 && rvbs[0].decValueTag == BER_TAG_OCTET_STRING &&
+          rvbs[0].decValueLen == sizeof bigVal &&
+          memcmp(plain + rvbs[0].decValueOff, bigVal, sizeof bigVal) == 0,
+          "SET-bigecho: 200-byte request value echoed intact");
     }
 
     // 9j) duplicate OID in one SET: snapshot originals before applying, so a
@@ -720,7 +752,7 @@ static void test_m2(void) {
       res = agentProcess(&s_agent, req, rl2, V_M2_PROC_MS, s_out, sizeof s_out, &n);
       uint8_t pduTag; uint32_t reqId, status, idx;
       BerVarbind rvbs[4]; size_t rnvbs = 0;
-      uint8_t plain[600]; size_t plainLen = 0;
+      uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
       ok_(res == AGENT_RESPONSE && inspectResponse(s_out, n, &pduTag, &reqId,
           &status, &idx, rvbs, 4, &rnvbs, plain, &plainLen) == 0,
           "SET-dup-oid: parses");
@@ -748,7 +780,7 @@ static void test_m2(void) {
     ok_(res == AGENT_RESPONSE, "noAuth-known-user: report");
     uint8_t pduTag; uint32_t reqId2, status, idx;
     BerVarbind vbs[2]; size_t nvbs = 0;
-    uint8_t plain[600]; size_t plainLen = 0;
+    uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
     // report is unencrypted plaintext; inspectResponse handles flags 0x04
     ok_(inspectResponse(s_out, n, &pduTag, &reqId2, &status, &idx,
                         vbs, 2, &nvbs, plain, &plainLen) == 0, "noAuth: parses");
@@ -786,7 +818,7 @@ static void test_m2(void) {
     ok_(res == AGENT_RESPONSE, "noAuth multi-varbind: report");
     uint8_t pduTag; uint32_t reqId2, status, idx;
     BerVarbind vbs[2]; size_t nvbs = 0;
-    uint8_t plain[600]; size_t plainLen = 0;
+    uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
     ok_(inspectResponse(s_out, n, &pduTag, &reqId2, &status, &idx,
                         vbs, 2, &nvbs, plain, &plainLen) == 0,
         "noAuth multi-varbind: parses");
@@ -810,7 +842,7 @@ static void test_m2(void) {
     ok_(s_agent.stats[0] == before + 1, "authNoPriv: UnsupportedSecLevels++");
     uint8_t pduTag; uint32_t reqId2, status, idx;
     BerVarbind vbs[2]; size_t nvbs = 0;
-    uint8_t plain[600]; size_t plainLen = 0;
+    uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
     // report is unauthenticated/unencrypted
     {
       uint8_t ver, fl, sm; uint32_t mid, msize; size_t spo, spl, sdo, sdl;
@@ -953,7 +985,7 @@ static void test_counters(void) {
     // the Report must carry the decryptionErrors OID (index 5 -> +6)
     uint8_t pduTag; uint32_t reqId2, status, idx;
     BerVarbind vbs[2]; size_t nvbs = 0;
-    uint8_t plain[600]; size_t plainLen = 0;
+    uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
     ok_(inspectResponse(s_out, n2, &pduTag, &reqId2, &status, &idx,
                         vbs, 2, &nvbs, plain, &plainLen) == 0,
         "scoped-garbage: report parses");
@@ -979,7 +1011,7 @@ static void test_counters(void) {
         "decrypt-err: parseErrors mirrored");
     uint8_t pduTag; uint32_t reqId2, status, idx;
     BerVarbind vbs[2]; size_t nvbs = 0;
-    uint8_t plain[600]; size_t plainLen = 0;
+    uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
     ok_(inspectResponse(s_out, n2, &pduTag, &reqId2, &status, &idx,
                         vbs, 2, &nvbs, plain, &plainLen) == 0,
         "decrypt-err: report parses");
@@ -1015,7 +1047,7 @@ static void test_counters(void) {
     ok_(res == AGENT_RESPONSE, "bulk-full: response");
     uint8_t pduTag; uint32_t reqId2, status, idx;
     BerVarbind vbs[32]; size_t nvbs = 0;
-    uint8_t plain[600]; size_t plainLen = 0;
+    uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
     ok_(inspectResponse(s_out, n2, &pduTag, &reqId2, &status, &idx,
                         vbs, 32, &nvbs, plain, &plainLen) == 0,
         "bulk-full: parses");
