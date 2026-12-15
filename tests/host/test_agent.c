@@ -674,6 +674,26 @@ static void test_m2(void) {
           "SET-atomic: sysName unchanged after failed multi-varbind SET");
     }
 
+    // 9i-bis) SET rejects a non-minimal INTEGER encoding (#79) exactly like
+    // the message BER decoder: 02 03 00 00 01 is a redundant encoding of 1.
+    {
+      const uint32_t kReject[10]= {1, 3, 6, 1, 4, 1, 67018, 99, 1, 0};
+      const uint8_t nonMin[] = {0x02, 0x03, 0x00, 0x00, 0x01};
+      size_t pl2 = makePdu(pdu, sizeof pdu, BER_TAG_SET_REQ, 4243, 0, 0,
+                           kReject, 10, nonMin, sizeof nonMin);
+      size_t rl2 = makeRequest(req, sizeof req, 910, 65507, 0x07,
+                               V_M2_BOOTS, V_M2_REQ_TIME, "telemetry", pdu, pl2);
+      res = agentProcess(&s_agent, req, rl2, V_M2_PROC_MS, s_out, sizeof s_out, &n);
+      uint8_t pduTag; uint32_t reqId, status, idx;
+      BerVarbind rvbs[2]; size_t rnvbs = 0;
+      uint8_t plain[600]; size_t plainLen = 0;
+      ok_(res == AGENT_RESPONSE && inspectResponse(s_out, n, &pduTag, &reqId,
+          &status, &idx, rvbs, 2, &rnvbs, plain, &plainLen) == 0,
+          "SET-nonmin: parses");
+      ok_(status == SNMP_ERR_WRONG_TYPE && idx == 1,
+          "SET-nonmin: non-minimal INTEGER rejected as wrongType@1");
+    }
+
     // 9j) duplicate OID in one SET: snapshot originals before applying, so a
     // later failure rolls back to the original value (#42).
     {
