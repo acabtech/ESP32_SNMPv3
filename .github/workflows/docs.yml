@@ -62,7 +62,7 @@ jobs:
       - name: Build site (strict)
         run: python scripts/docs.py build
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: site
 
