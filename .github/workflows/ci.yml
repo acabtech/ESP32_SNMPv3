@@ -53,7 +53,7 @@ jobs:
           flock /ci/cache/locks/pacman.lock \
             pacman -Syu --noconfirm --needed --overwrite '*' git
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Fetched on the very first run only; every later run reuses the binary
       # from the cache. A missing binary is re-fetched, so the cache is an
@@ -113,7 +113,7 @@ jobs:
           flock /ci/cache/locks/pacman.lock \
             pacman -Syu --noconfirm --needed --overwrite '*' git
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run host test suite
         run: tests/host/run_host_tests.sh

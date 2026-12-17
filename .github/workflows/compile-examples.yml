@@ -78,7 +78,7 @@ jobs:
           flock /ci/cache/locks/pacman.lock \
             pacman -Syu --noconfirm --needed --overwrite '*' git
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Reuse the pinned arduino-cli
         run: |
