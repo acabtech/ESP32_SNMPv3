@@ -27,6 +27,23 @@ All notable changes to ESP32-SNMPv3-Agent. Format: Keep a Changelog 1.1.
   encoding fail and the authenticated SET was silently dropped instead of
   answered with `wrongType`. The response varbind now points at the
   original TLV in the request plaintext; no extra buffer.
+- **GetBulk sends tooBig instead of silently truncating at 32 varbinds
+  (#86).** The repeater loop stopped when the fixed output array was full
+  with no error indication, making managers misalign repeating columns and
+  end walks early. A repetition still due now sets `SNMP_ERR_TOO_BIG`; an
+  exactly-full response on the last requested repetition stays `noError`.
+- **Unencodable responses answer with tooBig instead of being dropped
+  (#87).** If a valid request's response failed to encode, assemble, or fit
+  the negotiated size, the packet was silently dropped and the manager
+  timed out. The agent now retries once as the empty-varbind tooBig PDU.
+- **`berDecodeUint32` rejects negative INTEGER content (#88).** A malformed
+  signed INTEGER with the high bit set in a 1-4 octet body was
+  reinterpreted as a large unsigned value. `subidDecode` likewise rejects a
+  redundant leading `0x80` (X.690 §8.19.2), so each OID has one wire form.
+- **The ESP32 NVS store rejects an oversized engineId instead of
+  truncating it (#89).** `getBytes` caps at `cap`, so a too-long stored
+  value looked like an exact fit and a truncated engine ID (a different
+  security identity) was accepted. The stored length is now checked first.
 
 ## [0.1.7] — 2026-12-14
 
