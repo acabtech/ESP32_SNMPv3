@@ -121,6 +121,23 @@ static void test_int(void) {
     ok_(berDecodeUint32(bad, sizeof bad, &pos, &uv) != BER_OK,
         "Uint32 rejects non-minimal 5-byte form (#37)");
   }
+
+  // #88: negative two's-complement content is not an unsigned value.
+  {
+    uint8_t neg1[] = {0x02, 0x01, 0xFF};
+    uint8_t neg4[] = {0x02, 0x04, 0xFF, 0xFF, 0xFF, 0xFF};
+    uint8_t max4[] = {0x02, 0x04, 0x7F, 0xFF, 0xFF, 0xFF};
+    size_t pos = 0; uint32_t uv = 0;
+    ok_(berDecodeUint32(neg1, sizeof neg1, &pos, &uv) != BER_OK,
+        "Uint32 rejects negative 1-byte form (#88)");
+    pos = 0; uv = 0;
+    ok_(berDecodeUint32(neg4, sizeof neg4, &pos, &uv) != BER_OK,
+        "Uint32 rejects negative 4-byte form (#88)");
+    pos = 0; uv = 0;
+    ok_(berDecodeUint32(max4, sizeof max4, &pos, &uv) == BER_OK &&
+        uv == 0x7FFFFFFFu,
+        "Uint32 accepts 4-byte max positive form (#88)");
+  }
 }
 
 static void test_oid(void) {
@@ -200,6 +217,16 @@ static void test_oid(void) {
     size_t pos = 0;
     ok_(berDecodeOid(enc, sizeof enc, &pos, arcs, &nArcs) == BER_ERR_OVERFLOW,
         "OID decode rejects subidentifier overflow (#41)");
+  }
+  // #88: reject a redundant leading 0x80 in a subidentifier (X.690 §8.19.2).
+  {
+    // 1.3 then subid 0x80 0x01 (non-minimal encoding of 1)
+    uint8_t enc[] = {0x06, 0x03, 0x2B, 0x80, 0x01};
+    uint32_t arcs[8];
+    size_t nArcs = 8;
+    size_t pos = 0;
+    ok_(berDecodeOid(enc, sizeof enc, &pos, arcs, &nArcs) == BER_ERR_OID,
+        "OID decode rejects non-minimal 0x80 subidentifier (#88)");
   }
 }
 

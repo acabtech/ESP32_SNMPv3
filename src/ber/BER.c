@@ -129,6 +129,10 @@ int berDecodeUint32(const uint8_t* in, size_t max, size_t* pos, uint32_t* v) {
   if (r < 0) return r;
   if (tag != BER_TAG_INTEGER) return BER_ERR_TYPE;
   if (len == 0 || len > 5) return BER_ERR_LENGTH;
+  // Two's-complement content with the sign bit set is a negative INTEGER,
+  // not an unsigned value. Values with bit 31 set must arrive in the 5-byte
+  // 00 xx xx xx xx form, so a high bit in a 1-4 octet body is malformed (#88).
+  if (len <= 4 && (in[*pos] & 0x80)) return BER_ERR_LENGTH;
   size_t off = 0;
   if (len == 5) {
     if (in[*pos] != 0x00) return BER_ERR_LENGTH;  // minimal unsigned form
@@ -173,6 +177,9 @@ static int subidDecode(const uint8_t* in, size_t max, size_t* pos,
   for (;;) {
     if (*pos >= max || len >= 5) return BER_ERR_OID;  // > 5 octets = overflow
     uint8_t b = in[(*pos)++];
+    // A leading 0x80 is a redundant zero 7-bit group (X.690 §8.19.2): reject
+    // the alternate encoding so each OID has exactly one wire form (#88).
+    if (len == 0 && b == 0x80) return BER_ERR_OID;
     len++;
     if (val > 0x01FFFFFFu) return BER_ERR_OVERFLOW;
     val = (val << 7) | (b & 0x7F);
