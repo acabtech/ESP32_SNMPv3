@@ -837,31 +837,31 @@ static int agentProcessImpl(AgentState* s, const uint8_t* in0, size_t inLen,
   }
 
   size_t nOut = 0;
-  if (errStatus == SNMP_ERR_TOO_BIG) {
-    r = berEncodePdu(s_pdu, sizeof s_pdu, BER_TAG_RESPONSE, reqId,
-                     SNMP_ERR_TOO_BIG, 0, NULL, 0);
-  } else {
-    r = berEncodePdu(s_pdu, sizeof s_pdu, BER_TAG_RESPONSE, reqId,
+  uint8_t rflags = (uint8_t)(flags & 0x03);
+  uint32_t limit = msgMax < s->maxMessageSize ? msgMax : s->maxMessageSize;
+  bool isTooBig = (errStatus == SNMP_ERR_TOO_BIG);
+  r = isTooBig
+      ? berEncodePdu(s_pdu, sizeof s_pdu, BER_TAG_RESPONSE, reqId,
+                     SNMP_ERR_TOO_BIG, 0, NULL, 0)
+      : berEncodePdu(s_pdu, sizeof s_pdu, BER_TAG_RESPONSE, reqId,
                      errStatus, errStatus == SNMP_ERR_NO_ERROR ? 0 : errIndex,
                      s_outVbs, nvbOut);
-  }
-  if (r < 0) return AGENT_ERR_DROP;
 
-  // mirror the request's security level; tooBig-clamp oversized responses
-  {
-    uint8_t rflags = (uint8_t)(flags & 0x03);
-    uint32_t limit = msgMax < s->maxMessageSize ? msgMax : s->maxMessageSize;
-    if (assembleMessage(s, user, msgId, rflags, s_pdu, (size_t)r,
-                        out, cap, &nOut) < 0)
-      return AGENT_ERR_DROP;
-    if (nOut > limit) {
-      r = berEncodePdu(s_pdu, sizeof s_pdu, BER_TAG_RESPONSE, reqId,
-                       SNMP_ERR_TOO_BIG, 0, NULL, 0);
-      if (r < 0) return AGENT_ERR_DROP;
-      if (assembleMessage(s, user, msgId, rflags, s_pdu, (size_t)r,
-                          out, cap, &nOut) < 0)
-        return AGENT_ERR_DROP;
-    }
+  // Mirror the request's security level. If the response cannot be encoded,
+  // assembled, or fit the negotiated message size, retry once as an
+  // empty-varbind tooBig (RFC 3416 §4.2.1): an encoding failure used to drop
+  // the packet and leave the manager waiting (#87).
+  for (;;) {
+    if (r >= 0 &&
+        assembleMessage(s, user, msgId, rflags, s_pdu, (size_t)r,
+                        out, cap, &nOut) >= 0 &&
+        (nOut <= limit || isTooBig))
+      break;
+    if (isTooBig) return AGENT_ERR_DROP;  // the tooBig fallback itself failed
+    isTooBig = true;
+    r = berEncodePdu(s_pdu, sizeof s_pdu, BER_TAG_RESPONSE, reqId,
+                     SNMP_ERR_TOO_BIG, 0, NULL, 0);
+    if (r < 0) return AGENT_ERR_DROP;
   }
   *outLen = nOut;
   return AGENT_RESPONSE;

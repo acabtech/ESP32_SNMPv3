@@ -293,6 +293,12 @@ static int32_t bulk_cell(size_t row, size_t col) {
   (void)col;
   return (int32_t)(row + 1);
 }
+// Maximal OCTET STRING for the oversized-response fallback test (#87).
+static size_t bigOctetsGetter(char* out, size_t cap) {
+  if (cap < MIB_OCTETS_MAX) return MIB_OCTETS_MAX;  // signal required length
+  memset(out, 'Z', MIB_OCTETS_MAX);
+  return MIB_OCTETS_MAX;
+}
 static const uint32_t kUptimeOid[]  = {1, 3, 6, 1, 2, 1, 1, 3, 0};
 static const uint32_t kContactOid[] = {1, 3, 6, 1, 2, 1, 1, 4, 0};
 static const uint32_t kStatsOid[6][12] = {
@@ -1113,6 +1119,40 @@ static void test_counters(void) {
     ok_(status == SNMP_ERR_TOO_BIG && nvbs == 0,
         "bulk-cap: 64-wanted response is tooBig with no varbinds");
     (void)idx;
+  }
+
+  // --- #87: an unencodable response falls back to tooBig, not a drop ------
+  {
+    ok_(mibRegisterOctets("1.3.6.1.4.1.67018.97.1.0", bigOctetsGetter) >= 0,
+        "resp-encap: register 128-byte octets leaf");
+    static const uint32_t kBigOid[] = {1, 3, 6, 1, 4, 1, 67018, 97, 1, 0};
+    static BerVarbind vbGet[32];
+    memset(vbGet, 0, sizeof vbGet);
+    uint8_t nullTlv[4];
+    int nt = berEncodeNull(nullTlv, sizeof nullTlv);
+    for (int i = 0; i < 32; i++) {
+      memcpy(vbGet[i].name, kBigOid, sizeof kBigOid);
+      vbGet[i].nameLen = sizeof kBigOid / sizeof kBigOid[0];
+      vbGet[i].valueTlv = nullTlv;
+      vbGet[i].valueLen = (size_t)nt;
+    }
+    uint8_t pdu[800], req[AGENT_MAX_MSG], out[AGENT_MAX_MSG];
+    size_t pl = (size_t)berEncodePdu(pdu, sizeof pdu, BER_TAG_GET_REQ,
+                                     63, 0, 0, vbGet, 32);
+    size_t rl = makeRequest(req, sizeof req, 1963, 65507, 0x07,
+                            V_M2_BOOTS, V_M2_REQ_TIME, "telemetry", pdu, pl);
+    size_t n2 = 0;
+    ok_(agentProcess(&s_agent, req, rl, V_M2_PROC_MS, out, sizeof out, &n2) ==
+        AGENT_RESPONSE, "resp-encap: answered, not dropped");
+    uint8_t pduTag; uint32_t reqId2, status, idx;
+    BerVarbind vbs[32]; size_t nvbs = 0;
+    uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
+    ok_(inspectResponse(out, n2, &pduTag, &reqId2, &status, &idx,
+                        vbs, 32, &nvbs, plain, &plainLen) == 0,
+        "resp-encap: parses");
+    ok_(status == SNMP_ERR_TOO_BIG && nvbs == 0,
+        "resp-encap: tooBig with no varbinds");
+    (void)reqId2; (void)idx;
   }
 
   markSummary();
