@@ -287,6 +287,12 @@ static const uint32_t kSysNameOid[] = {1, 3, 6, 1, 2, 1, 1, 5, 0};
 static int32_t s_rejectVal = 0;
 static int32_t rejectGetter(void) { return s_rejectVal; }
 static bool rejectSetter(int32_t v) { (void)v; return false; }
+// 40-row single-column table for the GetBulk capacity tests (#86).
+static size_t bulk_rows(void) { return 40; }
+static int32_t bulk_cell(size_t row, size_t col) {
+  (void)col;
+  return (int32_t)(row + 1);
+}
 static const uint32_t kUptimeOid[]  = {1, 3, 6, 1, 2, 1, 1, 3, 0};
 static const uint32_t kContactOid[] = {1, 3, 6, 1, 2, 1, 1, 4, 0};
 static const uint32_t kStatsOid[6][12] = {
@@ -1055,6 +1061,58 @@ static void test_counters(void) {
         "bulk-full: exactly-full walk not tooBig");
     ok_(nvbs >= 1 && nvbs <= 32, "bulk-full: varbinds present");
     (void)reqId2; (void)idx;
+  }
+
+  // --- #86: GETBULK must send tooBig, not silently truncate at 32 ----------
+  {
+    static const uint32_t kBulkBase[] = {1, 3, 6, 1, 4, 1, 67018, 98, 1};
+    ok_(mibRegisterTableBase(kBulkBase, 9, bulk_rows, bulk_cell) >= 0,
+        "bulk-cap: register 40-row table");
+
+    BerVarbind vbReq[2];
+    memset(vbReq, 0, sizeof vbReq);
+    uint8_t nullTlv[4];
+    int nt = berEncodeNull(nullTlv, sizeof nullTlv);
+    for (int i = 0; i < 2; i++) {
+      memcpy(vbReq[i].name, kBulkBase, sizeof kBulkBase);
+      vbReq[i].nameLen = 9;
+      vbReq[i].valueTlv = nullTlv;
+      vbReq[i].valueLen = (size_t)nt;
+    }
+
+    // 2 repeater columns x 16 repetitions = exactly 32: complete, noError.
+    uint8_t pdu[260], req[700], out[AGENT_MAX_MSG];
+    size_t pl = (size_t)berEncodePdu(pdu, sizeof pdu, BER_TAG_GET_BULK,
+                                     61, 0, 16, vbReq, 2);
+    size_t rl = makeRequest(req, sizeof req, 1961, 65507, 0x07,
+                            V_M2_BOOTS, V_M2_REQ_TIME, "telemetry", pdu, pl);
+    size_t n2 = 0;
+    ok_(agentProcess(&s_agent, req, rl, V_M2_PROC_MS, out, sizeof out, &n2) ==
+        AGENT_RESPONSE, "bulk-cap: exact response");
+    uint8_t pduTag; uint32_t reqId2, status, idx;
+    BerVarbind vbs[32]; size_t nvbs = 0;
+    uint8_t plain[AGENT_MAX_MSG]; size_t plainLen = 0;
+    ok_(inspectResponse(out, n2, &pduTag, &reqId2, &status, &idx,
+                        vbs, 32, &nvbs, plain, &plainLen) == 0,
+        "bulk-cap: exact parses");
+    ok_(status == SNMP_ERR_NO_ERROR && nvbs == 32,
+        "bulk-cap: exactly-full response is noError, not tooBig");
+
+    // 2 repeater columns x 32 repetitions = 64 requested: cannot fit -> tooBig.
+    pl = (size_t)berEncodePdu(pdu, sizeof pdu, BER_TAG_GET_BULK,
+                               62, 0, 32, vbReq, 2);
+    rl = makeRequest(req, sizeof req, 1962, 65507, 0x07,
+                     V_M2_BOOTS, V_M2_REQ_TIME, "telemetry", pdu, pl);
+    n2 = 0;
+    ok_(agentProcess(&s_agent, req, rl, V_M2_PROC_MS, out, sizeof out, &n2) ==
+        AGENT_RESPONSE, "bulk-cap: truncated request answered");
+    nvbs = 0;
+    ok_(inspectResponse(out, n2, &pduTag, &reqId2, &status, &idx,
+                        vbs, 32, &nvbs, plain, &plainLen) == 0,
+        "bulk-cap: tooBig parses");
+    ok_(status == SNMP_ERR_TOO_BIG && nvbs == 0,
+        "bulk-cap: 64-wanted response is tooBig with no varbinds");
+    (void)idx;
   }
 
   markSummary();

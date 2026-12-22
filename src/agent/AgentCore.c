@@ -717,7 +717,16 @@ static int agentProcessImpl(AgentState* s, const uint8_t* in0, size_t inLen,
         memcpy(cursor.name, s_vbs[i].name,
                s_vbs[i].nameLen * sizeof cursor.name[0]);
         cursor.nameLen = s_vbs[i].nameLen;
-        for (size_t rep = 0; rep < maxRep && nvbOut < AGENT_MAX_VBS; rep++) {
+        for (size_t rep = 0; rep < maxRep; rep++) {
+          if (nvbOut >= AGENT_MAX_VBS) {
+            // More repetitions are due but the fixed output array is full.
+            // RFC 3416 §4.2.3 requires the full response or tooBig, never a
+            // silently shortened one: managers would misalign the repeating
+            // columns and end walks early (#86).
+            errStatus = SNMP_ERR_TOO_BIG;
+            errIndex = 0;
+            break;
+          }
           int n = vbForGetNext(&cursor, &s_outVbs[nvbOut],
                                s_vbValue[nvbOut], sizeof s_vbValue[nvbOut]);
           if (n < 0) {
@@ -734,9 +743,9 @@ static int agentProcessImpl(AgentState* s, const uint8_t* in0, size_t inLen,
         }
       }
     }
-    // RFC 3416 §4.2.3: tooBig only when the response *would exceed* the
-    // limit. The appends above are guarded by `nvbOut < AGENT_MAX_VBS`, so
-    // an exactly-full varbind list is a valid response, not an error.
+    // A response that exactly fills AGENT_MAX_VBS on the last requested
+    // repetition is complete and stays noError; tooBig is set above only
+    // when an append was still due.
   } else if (pduTag == BER_TAG_SET_REQ) {
     // Atomic SET (RFC 3416 §4.2.5): decode/validate all varbinds, snapshot
     // current values, then apply in order. On any failure restore the prefix
