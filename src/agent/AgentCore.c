@@ -714,7 +714,8 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
         memcpy(cursor.name, s_vbs[i].name,
                s_vbs[i].nameLen * sizeof cursor.name[0]);
         cursor.nameLen = s_vbs[i].nameLen;
-        for (size_t rep = 0; rep < maxRep && nvbOut < AGENT_MAX_VBS; rep++) {
+        size_t rep = 0;
+        for (; rep < maxRep && nvbOut < AGENT_MAX_VBS; rep++) {
           int n = vbForGetNext(&cursor, &s_outVbs[nvbOut],
                                s_vbValue[nvbOut], sizeof s_vbValue[nvbOut]);
           if (n < 0) {
@@ -728,6 +729,14 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
           memcpy(cursor.name, s_outVbs[nvbOut - 1].name,
                  s_outVbs[nvbOut - 1].nameLen * sizeof cursor.name[0]);
           cursor.nameLen = s_outVbs[nvbOut - 1].nameLen;
+        }
+        if (errStatus == SNMP_ERR_NO_ERROR && rep < maxRep &&
+            nvbOut >= AGENT_MAX_VBS) {
+          // Varbind table full with repetitions still owed (issue #86):
+          // RFC 3416 §4.2.3 — answer tooBig rather than silently
+          // truncating the repeating columns.
+          errStatus = SNMP_ERR_TOO_BIG;
+          errIndex = 0;
         }
       }
     }
@@ -817,20 +826,37 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
   if (errStatus == SNMP_ERR_TOO_BIG) {
     r = berEncodePdu(s_pdu, sizeof s_pdu, BER_TAG_RESPONSE, reqId,
                      SNMP_ERR_TOO_BIG, 0, NULL, 0);
+    if (r < 0) return AGENT_ERR_DROP;
   } else {
     r = berEncodePdu(s_pdu, sizeof s_pdu, BER_TAG_RESPONSE, reqId,
                      errStatus, errStatus == SNMP_ERR_NO_ERROR ? 0 : errIndex,
                      s_outVbs, nvbOut);
+    if (r < 0) {
+      // Legitimate request but the response cannot be encoded (fixed BER
+      // scratch buffers, issue #87): fall back to the small empty-varbind
+      // tooBig response rather than dropping the packet (RFC 3416 §4.2.1).
+      r = berEncodePdu(s_pdu, sizeof s_pdu, BER_TAG_RESPONSE, reqId,
+                       SNMP_ERR_TOO_BIG, 0, NULL, 0);
+      if (r < 0) return AGENT_ERR_DROP;
+    }
   }
-  if (r < 0) return AGENT_ERR_DROP;
 
   // mirror the request's security level; tooBig-clamp oversized responses
   {
     uint8_t rflags = (uint8_t)(flags & 0x03);
     uint32_t limit = msgMax < s->maxMessageSize ? msgMax : s->maxMessageSize;
     if (assembleMessage(s, user, msgId, rflags, s_pdu, (size_t)r,
-                        out, cap, &nOut) < 0)
-      return AGENT_ERR_DROP;
+                        out, cap, &nOut) < 0) {
+      if (errStatus == SNMP_ERR_TOO_BIG) return AGENT_ERR_DROP;
+      // Assembly failed for a normal response (issue #87): retry with the
+      // empty-varbind tooBig response; only drop if that fails too.
+      r = berEncodePdu(s_pdu, sizeof s_pdu, BER_TAG_RESPONSE, reqId,
+                       SNMP_ERR_TOO_BIG, 0, NULL, 0);
+      if (r < 0) return AGENT_ERR_DROP;
+      if (assembleMessage(s, user, msgId, rflags, s_pdu, (size_t)r,
+                          out, cap, &nOut) < 0)
+        return AGENT_ERR_DROP;
+    }
     if (nOut > limit) {
       r = berEncodePdu(s_pdu, sizeof s_pdu, BER_TAG_RESPONSE, reqId,
                        SNMP_ERR_TOO_BIG, 0, NULL, 0);
