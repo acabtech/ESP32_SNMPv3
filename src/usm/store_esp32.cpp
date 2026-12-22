@@ -43,9 +43,19 @@ static bool store_load_engineid_esp32(uint8_t* out, size_t cap, size_t* outLen) 
   if (!prefs.begin("snmpv3", true /* read-only */)) return false;
   bool ok = prefs.isKey("engineId");
   if (ok) {
-    size_t n = prefs.getBytes("engineId", out, cap);
-    if (n == 0 || n > cap) ok = false;   // empty / oversized -> treat as absent
-    else *outLen = n;
+    // getBytes() caps the copy at `cap` and returns the truncated count, so
+    // an oversized stored value looks like an exact fit (n == cap) and would
+    // be accepted truncated -- silently changing the agent's identity and
+    // invalidating every localized key. Query the real length first and
+    // reject instead of truncating.
+    size_t stored = prefs.getBytesLength("engineId");
+    if (stored == 0 || stored > cap) {
+      ok = false;  // empty / oversized -> treat as absent
+    } else {
+      size_t n = prefs.getBytes("engineId", out, cap);
+      if (n != stored) ok = false;
+      else *outLen = n;
+    }
   }
   prefs.end();
   return ok;
