@@ -509,6 +509,51 @@ static void test_m2(void) {
       ok_(mono, "bulk: monotonic order");
     }
 
+    // 9d2) GetBulk: two repeater columns, iteration-major order (issue #91)
+    {
+      const uint32_t kColA[] = {1, 3, 6, 1, 4, 1, 67018, 10};      // 3 leaves
+      const uint32_t kColB[] = {1, 3, 6, 1, 6, 3, 15, 1, 1, 6, 0}; // last leaf
+      BerVarbind vb[2];
+      memset(vb, 0, sizeof vb);
+      uint8_t nullTlv[2][4];
+      memcpy(vb[0].name, kColA, sizeof kColA);
+      vb[0].nameLen = 8;
+      memcpy(vb[1].name, kColB, sizeof kColB);
+      vb[1].nameLen = 11;
+      for (size_t i = 0; i < 2; i++) {
+        int nt = berEncodeNull(nullTlv[i], sizeof nullTlv[i]);
+        vb[i].valueTlv = nullTlv[i]; vb[i].valueLen = (size_t)nt;
+      }
+      size_t pl2 = (size_t)berEncodePdu(pdu, sizeof pdu, BER_TAG_GET_BULK,
+                                        59, 0, 3, vb, 2);
+      size_t rl2 = makeRequest(req, sizeof req, 913, 65507, 0x07,
+                               V_M2_BOOTS, V_M2_REQ_TIME, "telemetry", pdu, pl2);
+      res = agentProcess(&s_agent, req, rl2, V_M2_PROC_MS, s_out, sizeof s_out, &n);
+      uint8_t pduTag; uint32_t reqId, status, idx;
+      BerVarbind vbs[8]; size_t nvbs = 0;
+      uint8_t plain[600]; size_t plainLen = 0;
+      ok_(res == AGENT_RESPONSE && inspectResponse(s_out, n, &pduTag, &reqId,
+          &status, &idx, vbs, 8, &nvbs, plain, &plainLen) == 0,
+          "bulk2: parses");
+      // RFC 3416 §4.2.3: iteration-major — one successor per repeater per
+      // iteration, in request order (.10 yields .10.1.0/.10.2.0/.10.3.0; the
+      // usmStats column is the last MIB leaf, so it returns endOfMibView and
+      // must keep padding with endOfMibView to stay R-group aligned).
+      int order = nvbs == 6;
+      for (size_t i = 0; order && i < 3; i++) {
+        order = vbs[2 * i].nameLen == 10 && vbs[2 * i].name[7] == 10 &&
+                vbs[2 * i].name[8] == (uint32_t)(i + 1) &&
+                vbs[2 * i].name[9] == 0 &&
+                vbs[2 * i + 1].nameLen == 11 && vbs[2 * i + 1].name[6] == 15 &&
+                vbs[2 * i + 1].name[10] == 0;
+      }
+      ok_(order, "bulk2: iteration-major order across 2 repeaters");
+      ok_(nvbs == 6 && vbs[1].decValueTag == BER_TAG_ENDOFMIBVIEW &&
+          vbs[3].decValueTag == BER_TAG_ENDOFMIBVIEW &&
+          vbs[5].decValueTag == BER_TAG_ENDOFMIBVIEW,
+          "bulk2: exhausted column pads with endOfMibView");
+    }
+
     // 9e) SET read-only -> notWritable(17) + echoed varbind
     {
       const uint32_t kDesc[9] = {1, 3, 6, 1, 2, 1, 1, 1, 0};
