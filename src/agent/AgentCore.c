@@ -700,45 +700,55 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
     // status = non-repeaters, idx = max-repetitions (RFC 3416 §4.2.3)
     size_t nonRep = status > nvbs ? nvbs : status;
     size_t maxRep = idx > 32 ? 32 : idx;
-    for (size_t i = 0; i < nvbs && errStatus == SNMP_ERR_NO_ERROR; i++) {
-      if (i < nonRep) {
-        if (vbForGetNext(&s_vbs[i], &s_outVbs[nvbOut],
-                         s_vbValue[nvbOut], sizeof s_vbValue[nvbOut]) < 0) {
-          errStatus = SNMP_ERR_GEN_ERR;
-          errIndex = (uint32_t)(i + 1);
-          break;
-        }
-        nvbOut++;
+    for (size_t i = 0; i < nonRep && errStatus == SNMP_ERR_NO_ERROR; i++) {
+      if (vbForGetNext(&s_vbs[i], &s_outVbs[nvbOut],
+                       s_vbValue[nvbOut], sizeof s_vbValue[nvbOut]) < 0) {
+        errStatus = SNMP_ERR_GEN_ERR;
+        errIndex = (uint32_t)(i + 1);
       } else {
-        BerVarbind cursor;
-        memcpy(cursor.name, s_vbs[i].name,
-               s_vbs[i].nameLen * sizeof cursor.name[0]);
-        cursor.nameLen = s_vbs[i].nameLen;
-        size_t rep = 0;
-        for (; rep < maxRep && nvbOut < AGENT_MAX_VBS; rep++) {
-          int n = vbForGetNext(&cursor, &s_outVbs[nvbOut],
-                               s_vbValue[nvbOut], sizeof s_vbValue[nvbOut]);
-          if (n < 0) {
-            errStatus = SNMP_ERR_GEN_ERR;
-            errIndex = (uint32_t)(i + 1);
-            break;
-          }
-          nvbOut++;
-          if (s_outVbs[nvbOut - 1].valueTlv[0] == BER_TAG_ENDOFMIBVIEW)
-            break;  // this column is exhausted
-          memcpy(cursor.name, s_outVbs[nvbOut - 1].name,
-                 s_outVbs[nvbOut - 1].nameLen * sizeof cursor.name[0]);
-          cursor.nameLen = s_outVbs[nvbOut - 1].nameLen;
-        }
-        if (errStatus == SNMP_ERR_NO_ERROR && rep < maxRep &&
-            nvbOut >= AGENT_MAX_VBS) {
+        nvbOut++;
+      }
+    }
+
+    // Repeating varbinds (RFC 3416 §4.2.3): one successor per repeater per
+    // iteration, in request order (issue #91), so each value stays paired
+    // with the OID a manager de-interleaves for that column. A column that
+    // reaches endOfMibView is latched and keeps emitting endOfMibView in
+    // later iterations to preserve that R-group alignment.
+    size_t nCol = nvbs - nonRep;
+    bool colDone[AGENT_MAX_VBS] = { false };
+    for (size_t rep = 0; rep < maxRep && errStatus == SNMP_ERR_NO_ERROR; rep++) {
+      size_t nDone = 0;
+      for (size_t i = nonRep; i < nvbs; i++) {
+        if (nvbOut >= AGENT_MAX_VBS) {
           // Varbind table full with repetitions still owed (issue #86):
           // RFC 3416 §4.2.3 — answer tooBig rather than silently
           // truncating the repeating columns.
           errStatus = SNMP_ERR_TOO_BIG;
           errIndex = 0;
+          break;
+        }
+        // cursor: this column's last successor; a latched column re-queries
+        // its request OID, which yields endOfMibView again.
+        const BerVarbind* cursor =
+            (!colDone[i] && rep > 0)
+                ? &s_outVbs[nonRep + (rep - 1) * nCol + (i - nonRep)]
+                : &s_vbs[i];
+        int n = vbForGetNext(cursor, &s_outVbs[nvbOut],
+                             s_vbValue[nvbOut], sizeof s_vbValue[nvbOut]);
+        if (n < 0) {
+          errStatus = SNMP_ERR_GEN_ERR;
+          errIndex = (uint32_t)(i + 1);
+          break;
+        }
+        nvbOut++;
+        if (n == 1) {  // endOfMibView built for this column
+          colDone[i] = true;
+          nDone++;
         }
       }
+      if (errStatus == SNMP_ERR_NO_ERROR && nDone == nCol)
+        break;  // every column is exhausted: stop repeating
     }
   } else if (pduTag == BER_TAG_SET_REQ) {
     // Atomic SET (RFC 3416 §4.2.5): decode/validate all varbinds, snapshot
@@ -803,7 +813,7 @@ int agentProcess(AgentState* s, const uint8_t* in0, size_t inLen,
     return AGENT_NO_RESPONSE;
   }
 
-  // Error responses echo the REQUEST varbinds (RFC 3416 Â§4.2.x) except  // Error responses echo the REQUEST varbinds (RFC 3416 §4.2.x) except
+  // Error responses echo the REQUEST varbinds (RFC 3416 §4.2.x) except
   // tooBig which carries an empty list (§4.2.1/§4.2.2/§4.2.5).
   if (errStatus != SNMP_ERR_NO_ERROR && errStatus != SNMP_ERR_TOO_BIG) {
     nvbOut = 0;
