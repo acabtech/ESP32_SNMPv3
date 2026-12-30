@@ -1,9 +1,9 @@
-# tests/interop — scripted interop tooling
+# tests/interop: scripted interop tooling
 
-- `pysnmp_check.py` — SNMPv3 authPriv get/walk/bulk/set from a PC.
+- `pysnmp_check.py`: SNMPv3 authPriv get/walk/bulk/set from a PC.
   Runs against: a real device, the **mock agent** (below), or any
   standards-compliant SNMPv3 node.
-- `mock_agent.py` — a pysnmp `CommandResponder` that mimics the board's OIDs
+- `mock_agent.py`: a pysnmp `CommandResponder` that mimics the board's OIDs
   and authPriv user, so manager configs can be validated **without hardware**.
 
 ## Python environment (oracle + checker + mock)
@@ -12,7 +12,7 @@
     tests/.venv/bin/pip install pysnmp==6.2.6 cryptography
 
 pysnmp **6.2.6** is the pinned oracle/checker/mock version. Note that in
-6.2.6 the synchronous `pysnmp.hlapi` facade is gone — the tooling uses
+6.2.6 the synchronous `pysnmp.hlapi` facade is gone; the tooling uses
 `pysnmp.hlapi.asyncio` (`getCmd` / `walkCmd` / `bulkWalkCmd` / `setCmd`).
 The same venv drives `tests/host/vgen/gen_vectors.py`.
 
@@ -34,7 +34,7 @@ mimics the board's OIDs under `1.3.6.1.4.1.67018`:
 Purpose:
 
 - Validate the **Zabbix** and **Home Assistant** runbooks **before any
-  hardware exists** — if the config works against the mock, it works
+  hardware exists**; if the config works against the mock, it works
   against the board.
 - A fixture for the agent's own interop CI later (optional, network-gated).
 

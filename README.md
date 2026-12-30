@@ -19,26 +19,26 @@ If you need SNMP v1/v2c there are other alternative libraries to use:
 Turn any ESP32 board into an SNMPv3 agent that:
 
 - **Answers polls** from Zabbix, Home Assistant, PRTG, net-snmp, or any SNMPv3
-  manager with `Get` / `GetNext` / `GetBulk` / `Set` over UDP :161 — this is how
+  manager with `Get` / `GetNext` / `GetBulk` / `Set` over UDP :161; this is how
   sensor readings get collected and graphed.
 - **Sends traps and informs** to a configured manager over UDP :162 (reboots,
   alarms, threshold crossings).
-- **Secures every byte** with USM *authPriv only* — HMAC-SHA-256 authentication
+- **Secures every byte** with USM *authPriv only*: HMAC-SHA-256 authentication
   (RFC 7860) + AES-128 CFB privacy (RFC 3826), using the ESP32 family
   **hardware-accelerated SHA-256 and AES engines** via ESP-IDF's mbedtls layer.
 
 ## Why SNMPv3 authPriv?
 
-SNMPv1/v2c send community strings in plaintext — anyone on the network can read
+SNMPv1/v2c send community strings in plaintext, so anyone on the network can read
 them. SNMPv3 authPriv adds:
 
-- **Authentication** (HMAC-SHA-256) — proves the message came from this device
+- **Authentication** (HMAC-SHA-256): proves the message came from this device
   and wasn't tampered with.
-- **Privacy** (AES-128 CFB) — encrypts the payload so only the manager can read it.
-- **Replay protection** — message IDs and engine boots/time prevent captured
+- **Privacy** (AES-128 CFB): encrypts the payload so only the manager can read it.
+- **Replay protection**: message IDs and engine boots/time prevent captured
   traffic from being reused.
 
-An `authPriv` message is *both* authenticated *and* encrypted — the only mode
+An `authPriv` message is *both* authenticated *and* encrypted: the only mode
 this library implements. See [SNMPv3 in 10 minutes](docs/SNMPV3-BACKGROUND.md)
 for the no-jargon primer.
 
@@ -52,13 +52,13 @@ for the no-jargon primer.
 | M3 | v3 traps + informs (code + host tests); on-device soak | 🟡 code landed, soak pending |
 | M4 | Docs pass, CONTRIBUTING, changelog, registry submission, capstone kit | 🟡 submission-ready, Library Manager PR pending |
 
-> **New here?** Read the [Getting Started guide](docs/GETTING-STARTED.md) — the
+> **New here?** Read the [Getting Started guide](docs/GETTING-STARTED.md) for the
 > single end-to-end walkthrough: flash → poll → Zabbix → Home Assistant → traps
 > → troubleshooting.
 
 ## Install & quick start
 
-> **Library Manager status:** the registry submission is in progress — see
+> **Library Manager status:** the registry submission is in progress; see
 > [Library Manager submission](docs/SUBMISSION.md). Once the
 > `arduino/library-registry` PR is merged, the `arduino-cli lib install` form
 > below starts working from the nightly index.
@@ -90,7 +90,7 @@ for the no-jargon primer.
    `registerTimeTicks` / `registerStringScalar` expose the SNMPv2-SMI
    application types (Gauge32, Counter32, TimeTicks, OCTET STRING),
    `registerScalar(oid, get, set)` makes a value writable via SNMP Set
-   (atomic, validated setters — see `examples/remote_config`), and
+   (atomic, validated setters; see `examples/remote_config`), and
    `setSystemInfo()` fills in the SNMPv2-MIB system group (sysDescr, sysName,
    sysContact, sysLocation).
 
@@ -102,7 +102,7 @@ for the no-jargon primer.
    (see `examples/async_inform`). `printDiagnostics(Serial)` dumps state,
    users and packet counters for troubleshooting.
 
-3. Flash the flagship example and poll it:
+3. Flash the `dht22_telemetry` example and poll it:
 
    ```bash
    arduino-cli compile --fqbn esp32:esp32:esp32 examples/dht22_telemetry
@@ -123,18 +123,18 @@ for the no-jargon primer.
 | ESP32-S2 | arduino-esp32 v3.x | No |
 | ESP32-S3 | arduino-esp32 v3.x | No |
 
-Flagship example: **DHT22 → pin 4**. The entire agent runs in the chip's SRAM.
+Main example (`dht22_telemetry`): **DHT22 → pin 4**. The entire agent runs in the chip's SRAM.
 
 ## Interop (day one targets)
 
-- [**Zabbix**](docs/interop/zabbix.md) — the project is dogfooded against the
+- [**Zabbix**](docs/interop/zabbix.md): the project is dogfooded against the
   PT Alat Cerdas Adikarya Bersama Zabbix 8 deployment.
-- [**Home Assistant**](docs/interop/home-assistant.md) — `snmp` sensor
+- [**Home Assistant**](docs/interop/home-assistant.md): `snmp` sensor
   integration, v3 authPriv.
-- [**net-snmp**](docs/interop/net-snmp.md) — the engineering toolchain:
+- [**net-snmp**](docs/interop/net-snmp.md): the engineering toolchain:
   `snmpget/walk/bulk/set`, `snmptrapd`, engine-cache troubleshooting.
-- [**pysnmp**](tests/interop/pysnmp_check.py) — scripted interop checks for CI.
-- [**Mock agent**](tests/interop/mock_agent.py) — a pysnmp agent that mimics the
+- [**pysnmp**](tests/interop/pysnmp_check.py): scripted interop checks for CI.
+- [**Mock agent**](tests/interop/mock_agent.py): a pysnmp agent that mimics the
   board's OIDs, so you can validate Zabbix/HA configs **without hardware**.
 
 ## Security notes
@@ -165,5 +165,5 @@ The documentation is also published as a searchable site:
 
 ## License
 
-GPL-3.0 (see [LICENSE](LICENSE)) — © 2026 PT Alat Cerdas Adikarya Bersama.
+GPL-3.0 (see [LICENSE](LICENSE)). © 2026 PT Alat Cerdas Adikarya Bersama.
 Contributions welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).

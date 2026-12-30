@@ -5,7 +5,7 @@ PT Alat Cerdas Adikarya Bersama).
 
 ## Ground rules
 
-- **GPL-3.0 licensed** — all contributions are GPL-3.0 by default.
+- **GPL-3.0 licensed**: all contributions are GPL-3.0 by default.
 - Focus on the v0.1 scope lock (`docs/DESIGN.md` §1): agent role, authPriv
   only (SHA-256 + AES-128), SNMPv3 only, arduino-esp32 v3.x.
 - Milestones and exit criteria: `docs/ROADMAP.md`.
@@ -71,7 +71,7 @@ from the nav or contain broken links.
 
 The canonical, step-by-step checklist is [`docs/SUBMISSION.md`](docs/SUBMISSION.md).
 
-1. Update `CHANGELOG.md` — move `[Unreleased]` to the next semver section.
+1. Update `CHANGELOG.md`: move `[Unreleased]` to the next semver section.
 2. Bump `version=` in `library.properties` to the same semver.
 3. Run the gates locally:
    - `tests/host/run_host_tests.sh` (host suite green);
@@ -82,7 +82,7 @@ The canonical, step-by-step checklist is [`docs/SUBMISSION.md`](docs/SUBMISSION.
 5. Submit to the Arduino Library Manager by opening a pull request against
    [`arduino/library-registry`](https://github.com/arduino/library-registry)
    that adds the repository URL (`https://github.com/acabtech/ESP32_SNMPv3`)
-   to `repositories.txt` — or use the form at
+   to `repositories.txt`, or use the form at
    <https://librarymanager.arduino.cc/>. There is **no** `arduino-cli lib
    publish` subcommand; the registry PR (or form) is the submission.
 6. After the registry bot's `arduino-lint` check passes and the PR is merged,

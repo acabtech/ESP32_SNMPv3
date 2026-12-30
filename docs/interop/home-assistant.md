@@ -1,4 +1,4 @@
-# Home Assistant interop — SNMPv3 authPriv
+# Home Assistant interop: SNMPv3 authPriv
 
 Home Assistant's built-in `snmp` integration supports SNMPv3 with per-protocol
 auth/priv selection (HA ≥ 2021.x). Verified config keys below; double-check
@@ -59,4 +59,4 @@ Notes:
 
 HA → Settings → Devices → the sensor entities should read legit values.
 To exercise the trap path, use an HA `snmptrapd` bridge or an automation
-polling more frequently — traps are optional in v0.1 anyway.
+polling more frequently; traps are optional in v0.1 anyway.

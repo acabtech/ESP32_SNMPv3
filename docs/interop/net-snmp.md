@@ -1,4 +1,4 @@
-# net-snmp interop — the engineering toolchain
+# net-snmp interop: the engineering toolchain
 
 net-snmp is how we debug the agent day-to-day. Install: `apt install snmp`.
 
@@ -62,8 +62,8 @@ snmptrapd -f -Lo
 
 | Issue | Fix |
 |-------|-----|
-| `Authentication failure (incorrect password, community or user)` | Localized keys changed (device re-flashed / engineID changed). Clear the net-snmp engine cache: delete files under `~/.snmp/` for that host (or do a fresh `snmpget` with `-Cc`? not applicable — just rm the cache and retry; discovery re-runs). |
+| `Authentication failure (incorrect password, community or user)` | Localized keys changed (device re-flashed / engineID changed). Clear the net-snmp engine cache: delete files under `~/.snmp/` for that host (or do a fresh `snmpget` with `-Cc`? not applicable, just rm the cache and retry; discovery re-runs). |
 | `Response from ... did not match` engine ID | Cache cleanup as above. |
 | `Unknown user name` | Wrong username vs `SNMPv3.addUser(...)` on device. |
-| `Report command failed: Unsupported security level` | You sent noAuthPriv/noPriv; library only speaks **authPriv** — listener and `snmp.conf` must agree. |
-| SHA-256 "unknown auth protocol" from CLI | Distro build lacks SHA-2 — use `-a SHA` won't help (SHA-256 only): build/backport net-snmp, or test with pysnmp_check.py instead. |
+| `Report command failed: Unsupported security level` | You sent noAuthPriv/noPriv; library only speaks **authPriv**: listener and `snmp.conf` must agree. |
+| SHA-256 "unknown auth protocol" from CLI | Distro build lacks SHA-2; `-a SHA` won't help (SHA-256 only): build/backport net-snmp, or test with pysnmp_check.py instead. |

@@ -1,4 +1,4 @@
-# tests/host — host-side unit tests (no hardware, no Arduino SDK)
+# tests/host: host-side unit tests (no hardware, no Arduino SDK)
 
 Green since **M1** (2026-09-29); extended through **M3** (2026-10-22).
 As of the latest changes the suite runs **2,979 checks, 0
@@ -8,7 +8,7 @@ additive (they print the checks added per section).
 
 | Suite | Covers |
 |-------|--------|
-| `crypto_soft` | Reference SHA-256 + AES-128 (FIPS-197/180-4 vectors) — 5 checks |
+| `crypto_soft` | Reference SHA-256 + AES-128 (FIPS-197/180-4 vectors), 5 checks |
 | `test_ber.c` | 2586 checks: lengths, INTEGER/OID known answers, round-trip fuzz, varbind/PDU/scopedPDU assembly, v3-message decode + byte-exact re-encode of a discovery Report, authPriv message header decode |
 | `test_usm.c` | 58 checks: SHA-256 key localization (pysnmp oracle), HMAC-SHA-256 24-octet MAC, AES-128-CFB with RFC 3826 IV construction (incl. partial tail + chaining), securityParameters byte-compare vs wire sample, timeliness ±150 s window, and a **full authPriv message**: MAC verify + CFB decrypt + request dispatch parse |
 | `test_mib.c` | 79 checks: OID parse/compare, registration (incl. typed scalars: Uint32/Counter32/TimeTicks/Octets), Get/GetNext ordering, Set result codes |

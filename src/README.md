@@ -1,6 +1,6 @@
-# src/ — ESP32-SNMPv3-Agent library source
+# src/: ESP32-SNMPv3-Agent library source
 
-Module layout — v0.1.7 is feature-complete for the v0.1 scope (BER + USM core
+Module layout: v0.1.7 is feature-complete for the v0.1 scope (BER + USM core
 host-tested, M2 agent engine + NVS store, M3 traps/informs) and is the
 Library Manager submission release. See
 [`docs/ROADMAP.md`](../docs/ROADMAP.md) for exit status and
@@ -15,7 +15,7 @@ Library Manager submission release. See
 | `usm/USM.h`     | RFC 3414/7860/3826: keys, HMAC-SHA-256, AES-128-CFB, timeliness. |
 | `usm/crypto.h`  | Crypto seam: SHA-256 + AES-128 block primitives.      |
 | `usm/crypto_esp32.c` | mbedtls/HW-accelerated backend (device-only; host tests link `tests/host/soft` instead). |
-| `usm/store.h` + `usm/store_esp32.cpp` | NVS persistence seam: snmpEngineBoots + engineID override via ESP32 `Preferences` (C++ — compiled as `.cpp`; host tests inject a RAM store). |
+| `usm/store.h` + `usm/store_esp32.cpp` | NVS persistence seam: snmpEngineBoots + engineID override via ESP32 `Preferences` (C++, compiled as `.cpp`; host tests inject a RAM store). |
 | `mib/MIB.h`     | Managed-object tree (scalars, RW scalars, tables).   |
 
 Design constraints (see docs/DESIGN.md):
@@ -28,6 +28,6 @@ Design constraints (see docs/DESIGN.md):
   a pre-allocated MIB tree and a bounded user table. The `loop()` path must
   never `malloc`; only `addUser`/`register*` (setup time) may allocate.
 - **Non-blocking everywhere.** Getter callbacks run synchronously while a
-  varbind is encoded — sketches must return cached sensor values, not read
+  varbind is encoded, so sketches must return cached sensor values, not read
   the sensor from inside the getter (see the DHT22 example for the pattern).
 - **No PSRAM assumption** (v0.1). All state lives in the chip's SRAM.

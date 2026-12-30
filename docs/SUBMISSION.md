@@ -79,7 +79,7 @@ git show v0.1.2:library.properties | grep '^url='
 ## Submit
 
 1. Fork <https://github.com/arduino/library-registry>.
-2. In the fork, append **one line** — the repository URL — to
+2. In the fork, append **one line**, the repository URL, to
    `repositories.txt`, keeping the file's existing ordering:
 
    ```text

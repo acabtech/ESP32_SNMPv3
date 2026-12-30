@@ -1,4 +1,4 @@
-# Design — ESP32-SNMPv3-Agent
+# Design: ESP32-SNMPv3-Agent
 
 Status: **M0..M4 (repo-side) landed, submission-ready** (codec/USM core
 host-tested; agent engine + NVS persistence; v3 traps/informs + retry
@@ -19,7 +19,7 @@ reflects decisions approved by the maintainer (2026-09-29).
 | 5 | **arduino-esp32 v3.x only** | IDF 5.x line. No backport to v2.x. CI matrix: `esp32`, `esp32s3`, `esp32s2`. |
 | 6 | **No PSRAM** | All state in SRAM. Fixed buffers, bounded allocations. PSRAM-only features are deferred. |
 | 7 | **GPL-3.0** | SPDX `GPL-3.0-only` in `library.properties`; LICENSE at root. Public repo, Arduino Library Manager distribution. |
-| 8 | **Flagship demo** | Bare board + DHT22 on pin 4 (default), caching pattern in the example; full kit in `docs/GETTING-STARTED.md`. |
+| 8 | **DHT22 demo** | Bare board + DHT22 on pin 4 (default), caching pattern in the example; full kit in `docs/GETTING-STARTED.md`. |
 | 9 | **Registry standards** | `arduino-lint` (compliance: specification), GitHub Actions `compile-examples` on 3 FQBNs, semver tags, `library.properties` at root, Library Manager badge in README. |
 
 ## 2. Architecture
@@ -41,7 +41,7 @@ SnmpV3Agent (public API, singleton)
 
 1. Manager sends a request with **empty security parameters**.
 2. Agent answers `Report(unknownEngineID)` carrying its engineID + boots/time
-   (unauthenticated — this is the protocol's discovery round, not a "noAuth"
+   (unauthenticated: this is the protocol's discovery round, not a "noAuth"
    security level).
 3. Manager computes localized keys and re-sends with full authPriv security
    parameters; agent validates timeliness (`usmStatsNotInTimeWindows` flows
@@ -64,7 +64,7 @@ boots/time, the user name, HMAC-SHA-256 MAC and AES-128-CFB privacy.
 - **Inform** (`BER_TAG_INFORM_REQ`): msgFlags `authPriv + reportable`; the
   manager answers with a Response PDU carrying the same request-id.
 - **Retry** (RFC 3416 §3.2.5): `AgentInform` sends the initial attempt, then
-  retries on a fixed schedule — **max 3 retries within a 5 s budget**
+  retries on a fixed schedule: **max 3 retries within a 5 s budget**
   (4 attempts, 1250 ms each). `agentInformTick()` is non-blocking and
   tick-driven; `agentInformAck()` verifies the manager Response (engineID +
   user + MAC + decrypt + matching request-id) before clearing the state.
@@ -95,25 +95,25 @@ the node; NVS persistence is therefore a correctness feature, not a nicety.
 | Crypto working set | mbedtls context reused, no per-request malloc |
 | Stack guard | encrypt+dispatch path profiled in M2; target < 4 kB stack |
 
-Per-request CPU: ~2× HMAC-SHA-256 + AES-128 CFB over the PDU — comfortably
+Per-request CPU: ~2× HMAC-SHA-256 + AES-128 CFB over the PDU, comfortably
 sub-millisecond on the hardware engines, non-blocking in `loop()`.
 
 ## 3. Testing strategy
 
-1. **Host unit tests** (`tests/host/`) — no hardware, no Arduino SDK:
+1. **Host unit tests** (`tests/host/`): no hardware, no Arduino SDK needed.
    BER round-trips, RFC 7860 HMAC-SHA-256 vectors, RFC 3826 AES-CFB vectors,
    RFC 3414 §A.3 key-localization vectors, GETNEXT/GETBULK walk correctness,
    timeliness state machine. The crypto interface has a software reference
    backend so these run anywhere.
-2. **Interop** (`tests/interop/`) — `pysnmp_check.py` (get/walk/bulk/set over
+2. **Interop** (`tests/interop/`): `pysnmp_check.py` (get/walk/bulk/set over
    real UDP against a device or a pysnmp mock agent), net-snmp CLI sessions,
    Zabbix host + items, Home Assistant configuration.
-3. **On-device soak** — 48 h uptime with Zabbix polling every 30 s, trap
+3. **On-device soak**: 48 h uptime with Zabbix polling every 30 s, trap
    storm test, power-cycle ×50 verifying boots persistence.
 
 ## 4. Open items
 
-- [x] **IANA PEN 67018** — granted; example/enterprise OID root is
+- [x] **IANA PEN 67018** granted; example/enterprise OID root is
       `enterprises.67018` = `1.3.6.1.4.1.67018` throughout the codebase.
 - [x] GPL **`only`** confirmed (SPDX `GPL-3.0-only` in `library.properties`).
 - [x] pysnmp oracle pinned to **6.2.6** (SHA-2 auth protocol via
@@ -122,9 +122,9 @@ sub-millisecond on the hardware engines, non-blocking in `loop()`.
       (`https://github.com/acabtech/ESP32_SNMPv3`). The stale
       `esp32-snmpv3-agent` URL was removed from `library.properties` in
       v0.1.2 (it 404'd for arduino-lint LP042).
-- [ ] Library Manager registry PR (`arduino/library-registry`) — maintainer
+- [ ] Library Manager registry PR (`arduino/library-registry`): maintainer
       action; steps in [`SUBMISSION.md`](SUBMISSION.md).
 - [ ] Verify net-snmp SHA-256 availability on Debian's build (must be ≥ 5.8
-      with SHA-2 enabled) — affects the interop runbook, not the library.
-- [ ] On-device soak (48 h Zabbix + trap storm + power-cycle ×50) — the
+      with SHA-2 enabled), which affects the interop runbook, not the library.
+- [ ] On-device soak (48 h Zabbix + trap storm + power-cycle ×50): the
       remaining M3 hardware-gated exit criterion.

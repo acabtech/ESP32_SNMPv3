@@ -1,4 +1,4 @@
-# Getting Started — ESP32-SNMPv3-Agent
+# Getting Started: ESP32-SNMPv3-Agent
 
 The single end-to-end guide: **flash → poll → Zabbix → Home Assistant → traps →
 troubleshooting**. For per-manager deep dives (engine-cache notes, edge cases),
@@ -12,9 +12,9 @@ follow the links to the [interop runbooks](interop/) at each step.
 | DHT22 sensor (optional) | AM2302 | DATA → GPIO 4, with a 10 kΩ pull-up to VCC |
 | Wi-Fi network | Your home AP | 2.4 GHz |
 | A manager | Zabbix 8 or Home Assistant | Already running |
-| Micro-USB cable | — | Power + flashing |
+| Micro-USB cable | n/a | Power + flashing |
 
-No PSRAM is required — the agent runs entirely in the chip's SRAM.
+No PSRAM is required, as the agent runs entirely in the chip's SRAM.
 
 ## 2. Flash the firmware
 
@@ -33,7 +33,7 @@ No PSRAM is required — the agent runs entirely in the chip's SRAM.
    The Library Manager status and submission steps are in
    [`SUBMISSION.md`](SUBMISSION.md).
 
-3. Open the flagship example and edit the settings **before** flashing:
+3. Open the `dht22_telemetry` example and edit the settings **before** flashing:
 
    | Setting | What to change |
    |---------|----------------|
@@ -98,7 +98,7 @@ troubleshooting): [net-snmp runbook](interop/net-snmp.md).
      - Auth protocol: `SHA-256`, passphrase `auth-passphrase`
      - Privacy protocol: `AES-128`, passphrase `priv-passphrase`
      - Username: `telemetry`
-2. Click **Test** — expect "Successful".
+2. Click **Test**. You should see "Successful".
 3. Add two items:
 
    | Name | OID | Type | Multiplier | Unit |
@@ -106,7 +106,7 @@ troubleshooting): [net-snmp runbook](interop/net-snmp.md).
    | Temperature | `1.3.6.1.4.1.67018.1.1.0` | Numeric (unsigned) | 0.1 | °C |
    | Humidity | `1.3.6.1.4.1.67018.1.1.1` | Numeric (unsigned) | 0.1 | % |
 
-4. Create a graph with both items. Wait one 30 s poll cycle — you have a live,
+4. Create a graph with both items. Wait one 30 s poll cycle, and you have a live,
    authenticated, encrypted telemetry graph.
 
 Optional trigger: `last(/esp32-dht22/sensorTemperature/) > 30`.
@@ -163,7 +163,7 @@ The `trap_notification` example demonstrates the alerting path:
 
 1. Flash `examples/trap_notification` with the same credentials.
 2. Set the manager IP: `SNMPv3.setTrapManager(IPAddress(192, 168, 1, 100))`.
-3. Press the button on GPIO 18 — the board sends an authPriv v3 trap/inform.
+3. Press the button on GPIO 18: the board sends an authPriv v3 trap/inform.
 4. Receive it with `snmptrapd` (see the [net-snmp runbook](interop/net-snmp.md))
    or forward it into Zabbix / Home Assistant.
 
@@ -177,8 +177,8 @@ manager's acknowledgement.
 | `Cannot connect to SNMP host` | Check the board IP and that UDP :161 is reachable |
 | `Authentication failure` | Passphrases don't match between board and manager |
 | `Not in time window` after re-flash | Re-run the Zabbix interface test; HA re-syncs automatically |
-| No data after first poll | Wait 30 s — that's the default poll interval |
-| SHA-256 "unknown auth protocol" | net-snmp < 5.8 without SHA-2 — use `pysnmp_check.py` instead |
+| No data after first poll | Wait 30 s; that's the default poll interval |
+| SHA-256 "unknown auth protocol" | net-snmp < 5.8 without SHA-2: use `pysnmp_check.py` instead |
 
 Per-manager troubleshooting tables live in the interop runbooks.
 
